@@ -471,7 +471,6 @@ export component AppWindow inherits Window {
     callback toggle-close-to-tray(bool);
     callback toggle-start-minimized(bool);
     callback reset-usage();
-    callback quit-app();
     callback chart-hover(float);
     callback chart-resized();
     callback open-url(string);
@@ -528,7 +527,6 @@ export component AppWindow inherits Window {
                         root.drag-window();
                     }
                 }
-                double-clicked => { root.toggle-maximize(); }
             }
 
             HorizontalLayout {
@@ -536,8 +534,8 @@ export component AppWindow inherits Window {
                 padding-right: 0px;
                 alignment: space-between;
 
-                // Left: brand + active tab hint
-                HorizontalLayout {
+                // Left: brand + active tab hint (compact mode only)
+                if compact: HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
 
@@ -560,6 +558,7 @@ export component AppWindow inherits Window {
                         vertical-alignment: center;
                     }
                 }
+                if !compact: Rectangle { width: 1px; }
 
                 // Right: compact utilities + window controls
                 HorizontalLayout {
@@ -1485,18 +1484,23 @@ export component AppWindow inherits Window {
                 }
 
                 // ===================== TAB 2: SETTINGS =====================
-                if active-tab == 2: Flickable {
+                if active-tab == 2: Rectangle {
                     width: parent.width;
                     height: parent.height;
-                    content-height: settings-layout.preferred-height;
+                    clip: true;
 
-                    settings-layout := VerticalLayout {
+                    settings-flick := Flickable {
                         width: parent.width;
-                        padding-left: compact ? 18px : 32px;
-                        padding-right: compact ? 18px : 32px;
-                        padding-top: compact ? 18px : 26px;
-                        padding-bottom: 28px;
-                        spacing: 16px;
+                        height: parent.height;
+                        content-height: settings-layout.preferred-height;
+
+                        settings-layout := VerticalLayout {
+                            width: parent.width;
+                            padding-left: compact ? 18px : 32px;
+                            padding-right: compact ? 20px : 32px;
+                            padding-top: compact ? 18px : 26px;
+                            padding-bottom: 28px;
+                            spacing: 16px;
 
                         Text {
                             text: "Settings";
@@ -1689,20 +1693,41 @@ export component AppWindow inherits Window {
                                     color: c-danger;
                                     font-size: 12px;
                                 }
+                            }
+                        }
+                    }
+                    }
 
-                                Rectangle { height: 1px; background: c-line; }
+                    // Custom sleek vertical scrollbar for Settings
+                    if settings-flick.content-height > settings-flick.height: Rectangle {
+                        x: parent.width - 10px;
+                        y: 4px;
+                        width: 10px;
+                        height: parent.height - 8px;
+                        background: transparent;
 
-                                HorizontalLayout {
-                                    alignment: start;
-                                    ActionButton {
-                                        label: "Quit Netracker";
-                                        bg-color: c-bg;
-                                        bg-hover: c-raised;
-                                        border-clr: c-line;
-                                        text-clr: c-danger;
-                                        clicked => { root.quit-app(); }
-                                    }
-                                }
+                        property <length> max-scroll: max(1px, settings-flick.content-height - settings-flick.height);
+                        property <length> thumb-h: max(28px, self.height * (settings-flick.height / max(settings-flick.content-height, 1px)));
+                        property <length> track-range: max(1px, self.height - thumb-h);
+
+                        Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: min(max((-settings-flick.content-y / parent.max-scroll) * parent.track-range, 0px), parent.track-range);
+                            width: (settings-sb-touch.has-hover || settings-sb-touch.pressed) ? 6px : 4px;
+                            height: parent.thumb-h;
+                            border-radius: self.width / 2;
+                            background: settings-sb-touch.pressed ? c-green : (settings-sb-touch.has-hover ? c-muted : c-line);
+                            animate width { duration: 120ms; easing: ease-out; }
+                            animate background { duration: 140ms; easing: ease-out; }
+                        }
+
+                        settings-sb-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            moved => {
+                                settings-flick.content-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
+                            }
+                            clicked => {
+                                settings-flick.content-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
                             }
                         }
                     }

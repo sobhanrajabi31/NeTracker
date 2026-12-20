@@ -22,7 +22,7 @@ use std::{
     cell::RefCell,
     process::Command,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 slint::include_modules!();
@@ -36,6 +36,7 @@ struct UiState {
     sort_asc: bool,
     hover_idx: Option<usize>,
     dark_mode: bool,
+    last_titlebar_click: Option<Instant>,
     tray_available: bool,
     tray: Option<tray::TrayController>,
     refresh_timer: Timer,
@@ -363,10 +364,6 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                 for action in actions {
                     match action {
                         tray::TrayAction::Open => show_and_focus(&ui),
-                        tray::TrayAction::Settings => {
-                            show_and_focus(&ui);
-                            ui.set_active_tab(2);
-                        }
                         tray::TrayAction::Quit => {
                             save_window_state(&ui, &mut st.borrow_mut());
                             let _ = slint::quit_event_loop();
@@ -441,6 +438,7 @@ fn main() -> Result<(), slint::PlatformError> {
         sort_asc: false,
         hover_idx: None,
         dark_mode,
+        last_titlebar_click: None,
         tray_available,
         tray: tray_controller,
         refresh_timer: Timer::default(),
@@ -691,18 +689,6 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Quit
-    {
-        let weak = ui.as_weak();
-        let st = Rc::clone(&state);
-        ui.on_quit_app(move || {
-            if let Some(ui) = weak.upgrade() {
-                save_window_state(&ui, &mut st.borrow_mut());
-            }
-            let _ = slint::quit_event_loop();
-        });
-    }
-
     // Chart hover
     {
         let weak = ui.as_weak();
@@ -738,14 +724,38 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Custom titlebar: drag window
+    // Custom titlebar: drag window (handles double-click maximize without drag flicker)
     {
         let weak = ui.as_weak();
+        let st = Rc::clone(&state);
         ui.on_drag_window(move || {
             if let Some(ui) = weak.upgrade() {
-                ui.window().with_winit_window(|w| {
-                    let _ = w.drag_window();
-                });
+                let is_double = {
+                    let mut s = st.borrow_mut();
+                    let now = Instant::now();
+                    if let Some(prev) = s.last_titlebar_click {
+                        if now.duration_since(prev) <= Duration::from_millis(350) {
+                            s.last_titlebar_click = None;
+                            true
+                        } else {
+                            s.last_titlebar_click = Some(now);
+                            false
+                        }
+                    } else {
+                        s.last_titlebar_click = Some(now);
+                        false
+                    }
+                };
+                if is_double {
+                    let next = !ui.window().is_maximized();
+                    ui.window().set_maximized(next);
+                    ui.set_is_maximized(next);
+                    ui.window().request_redraw();
+                } else {
+                    ui.window().with_winit_window(|w| {
+                        let _ = w.drag_window();
+                    });
+                }
             }
         });
     }
@@ -791,6 +801,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let next = !ui.window().is_maximized();
                 ui.window().set_maximized(next);
                 ui.set_is_maximized(next);
+                ui.window().request_redraw();
             }
         });
     }

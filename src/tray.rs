@@ -3,7 +3,6 @@ use std::sync::mpsc::{self, Receiver};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     Open,
-    Settings,
     Quit,
 }
 
@@ -36,13 +35,11 @@ mod imp {
     impl TrayController {
         pub fn setup() -> Result<Self, String> {
             let open_item = MenuItem::with_id("open", "Open NeTracker", true, None);
-            let settings_item = MenuItem::with_id("settings", "Settings", true, None);
             let sep = PredefinedMenuItem::separator();
             let quit_item = MenuItem::with_id("quit", "Quit NeTracker", true, None);
 
             let menu = Menu::new();
             menu.append(&open_item).map_err(|e| e.to_string())?;
-            menu.append(&settings_item).map_err(|e| e.to_string())?;
             menu.append(&sep).map_err(|e| e.to_string())?;
             menu.append(&quit_item).map_err(|e| e.to_string())?;
 
@@ -65,7 +62,6 @@ mod imp {
             MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
                 let action = match event.id().0.as_str() {
                     "open" => Some(TrayAction::Open),
-                    "settings" => Some(TrayAction::Settings),
                     "quit" => Some(TrayAction::Quit),
                     _ => None,
                 };
@@ -133,14 +129,6 @@ mod imp {
                     label: "Open NeTracker".into(),
                     activate: Box::new(|this: &mut Self| {
                         let _ = this.tx.send(TrayAction::Open);
-                    }),
-                    ..Default::default()
-                }
-                .into(),
-                StandardItem {
-                    label: "Settings".into(),
-                    activate: Box::new(|this: &mut Self| {
-                        let _ = this.tx.send(TrayAction::Settings);
                     }),
                     ..Default::default()
                 }
