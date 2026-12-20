@@ -297,8 +297,8 @@ component BottomNavItem inherits Rectangle {
 export component AppWindow inherits Window {
     title: "NeTracker";
     icon: @image-url("../icons/icon.png");
-    preferred-width: 1020px;
-    preferred-height: 740px;
+    preferred-width: 820px;
+    preferred-height: 650px;
     min-width: 420px;
     min-height: 580px;
 
@@ -1077,13 +1077,14 @@ export component AppWindow inherits Window {
                             y: 42px;
                         }
 
-                        Flickable {
+                        apps-flick := Flickable {
                             width: parent.width;
                             height: parent.height;
                             viewport-height: rows-layout.preferred-height;
 
                             rows-layout := VerticalLayout {
                                 width: parent.width;
+                                padding-right: apps-flick.viewport-height > apps-flick.height ? 12px : 0px;
 
                                 for row in apps: Rectangle {
                                     property <bool> is-expanded: root.expanded-app == row.process-name;
@@ -1264,6 +1265,40 @@ export component AppWindow inherits Window {
 
                                         Rectangle { height: 1px; background: c-line; }
                                     }
+                                }
+                            }
+                        }
+
+                        // Custom sleek vertical scrollbar
+                        if apps-flick.viewport-height > apps-flick.height: Rectangle {
+                            x: parent.width - 10px;
+                            y: 4px;
+                            width: 10px;
+                            height: parent.height - 8px;
+                            background: transparent;
+
+                            property <length> max-scroll: max(1px, apps-flick.viewport-height - apps-flick.height);
+                            property <length> thumb-h: max(28px, self.height * (apps-flick.height / max(apps-flick.viewport-height, 1px)));
+                            property <length> track-range: max(1px, self.height - thumb-h);
+
+                            Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: min(max((-apps-flick.viewport-y / parent.max-scroll) * parent.track-range, 0px), parent.track-range);
+                                width: (sb-touch.has-hover || sb-touch.pressed) ? 6px : 4px;
+                                height: parent.thumb-h;
+                                border-radius: self.width / 2;
+                                background: sb-touch.pressed ? c-green : (sb-touch.has-hover ? c-muted : c-line);
+                                animate width { duration: 120ms; easing: ease-out; }
+                                animate background { duration: 140ms; easing: ease-out; }
+                            }
+
+                            sb-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                moved => {
+                                    apps-flick.viewport-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
+                                }
+                                clicked => {
+                                    apps-flick.viewport-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
                                 }
                             }
                         }

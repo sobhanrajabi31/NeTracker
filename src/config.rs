@@ -9,6 +9,9 @@ pub struct Config {
     pub close_to_tray: bool,
     pub refresh_ms: u64,
     pub speed_unit: String,
+    pub window_width: Option<u32>,
+    pub window_height: Option<u32>,
+    pub window_maximized: bool,
 }
 
 impl Default for Config {
@@ -20,6 +23,9 @@ impl Default for Config {
             close_to_tray: false,
             refresh_ms: 1000,
             speed_unit: "bytes".into(),
+            window_width: None,
+            window_height: None,
+            window_maximized: false,
         }
     }
 }
@@ -41,5 +47,8 @@ impl Config {
         ) {
             self.speed_unit = "bytes".into();
         }
+
+        self.window_width = self.window_width.map(|w| w.clamp(420, 3840));
+        self.window_height = self.window_height.map(|h| h.clamp(580, 2160));
     }
 }

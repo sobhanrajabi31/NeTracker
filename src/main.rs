@@ -47,6 +47,42 @@ fn backend_name() -> &'static str {
     }
 }
 
+fn default_window_size() -> (u32, u32) {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetSystemMetrics(index: i32) -> i32;
+        }
+        let (sw, sh) = unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) };
+        if sw >= 1920 && sh >= 1080 {
+            return (820, 650);
+        }
+        return (430, 650);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        (820, 650)
+    }
+}
+
+fn save_window_state(ui: &AppWindow, state: &mut UiState) {
+    let win = ui.window();
+    let maximized = win.is_maximized();
+    state.config.window_maximized = maximized;
+
+    if !maximized || state.config.window_width.is_none() || state.config.window_height.is_none() {
+        let scale = win.scale_factor().max(1.0);
+        let phys = win.size();
+        let lw = ((phys.width as f32 / scale).round() as u32).clamp(420, 3840);
+        let lh = ((phys.height as f32 / scale).round() as u32).clamp(580, 2160);
+        state.config.window_width = Some(lw);
+        state.config.window_height = Some(lh);
+    }
+
+    let _ = storage::save("config.json", &state.config);
+}
+
 fn open_path_or_url(target: &str) {
     #[cfg(target_os = "windows")]
     {
@@ -302,6 +338,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let dark_mode = resolve_dark(&config.theme);
 
     let ui = AppWindow::new()?;
+    let (init_w, init_h) = match (config.window_width, config.window_height) {
+        (Some(w), Some(h)) => (w, h),
+        _ => default_window_size(),
+    };
+    ui.window()
+        .set_size(slint::LogicalSize::new(init_w as f32, init_h as f32));
+    if config.window_maximized {
+        ui.window().set_maximized(true);
+    }
+
     ui.set_backend_text(backend_name().into());
     ui.set_draft_theme(config.theme.clone().into());
     ui.set_draft_refresh_ms(config.refresh_ms as i32);
@@ -453,9 +499,26 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Save window state on close button
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.window().on_close_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                save_window_state(&ui, &mut st.borrow_mut());
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+
     // Quit
     {
-        ui.on_quit_app(|| {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_quit_app(move || {
+            if let Some(ui) = weak.upgrade() {
+                save_window_state(&ui, &mut st.borrow_mut());
+            }
             let _ = slint::quit_event_loop();
         });
     }
