@@ -57,13 +57,13 @@ fn default_window_size() -> (u32, u32) {
         }
         let (sw, sh) = unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) };
         if sw >= 1920 && sh >= 1080 {
-            return (820, 650);
+            return (820, 660);
         }
-        return (430, 650);
+        return (430, 660);
     }
     #[cfg(not(target_os = "windows"))]
     {
-        (820, 650)
+        (820, 660)
     }
 }
 
@@ -76,7 +76,7 @@ fn save_window_state(ui: &AppWindow, state: &mut UiState) {
         let scale = win.scale_factor().max(1.0);
         let phys = win.size();
         let lw = ((phys.width as f32 / scale).round() as u32).clamp(420, 3840);
-        let lh = ((phys.height as f32 / scale).round() as u32).clamp(580, 2160);
+        let lh = ((phys.height as f32 / scale).round() as u32).clamp(640, 2160);
         state.config.window_width = Some(lw);
         state.config.window_height = Some(lh);
     }
@@ -346,6 +346,11 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     ui.window()
         .set_size(slint::LogicalSize::new(init_w as f32, init_h as f32));
+    ui.window().with_winit_window(|w| {
+        w.set_min_inner_size(Some(
+            i_slint_backend_winit::winit::dpi::LogicalSize::new(420.0_f64, 640.0_f64),
+        ));
+    });
     if config.window_maximized {
         ui.window().set_maximized(true);
     }

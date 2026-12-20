@@ -89,8 +89,7 @@ impl Backend for WindowsBackend {
             0 => Ok(()),
 
             5 => Err(
-                "Network monitoring requires administrator access. \
-                 Close Netracker and select Run as administrator."
+                "Network monitoring requires administrator access."
                     .into(),
             ),
 

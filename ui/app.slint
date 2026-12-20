@@ -368,9 +368,9 @@ export component AppWindow inherits Window {
     no-frame: true;
     icon: @image-url("../icons/icon.png");
     preferred-width: 820px;
-    preferred-height: 650px;
+    preferred-height: 660px;
     min-width: 420px;
-    min-height: 580px;
+    min-height: 640px;
 
     property <bool> compact: root.width < 680px;
     property <bool> narrow-table: (compact ? root.width : root.width - 216px) < 560px;
@@ -891,10 +891,10 @@ export component AppWindow inherits Window {
                         Text { text: "Now"; color: c-muted; font-size: 11px; }
                     }
 
-                    Rectangle { height: 22px; }
+                    if !compact: Rectangle { height: 22px; }
 
-                    // Applications shortcut card (replaces squished table header)
-                    Rectangle {
+                    // Applications shortcut card (wide mode only; compact mode uses bottom bar)
+                    if !compact: Rectangle {
                         height: 64px;
                         border-radius: 12px;
                         background: apps-shortcut.has-hover ? c-raised : c-surface;
