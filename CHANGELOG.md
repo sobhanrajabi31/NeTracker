@@ -2,6 +2,12 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-20
+
+- **Pure Rust UI (`src/gui.rs`, `src/main.rs`, `Cargo.toml`, `build.rs`):** Migrate desktop UI from Tauri v2/WebView to native `eframe`/`egui` `0.29.1` with dark/light palettes, custom 60s dual-series bandwidth graph, sortable/searchable application table, and settings modal; removes WebView2/WebKitGTK runtime dependencies.
+- **Cleanup:** Remove `src/tray.rs`, `tauri.conf.json`, `capabilities/default.json`, and `ui/`.
+- **CI (`.github/workflows/build.yml`):** Switch Linux build dependencies to OpenGL/X11/Wayland packages for `eframe`.
+
 ## [0.3.1] - 2026-12-20
 
 - **Version sync (`Cargo.toml`, `tauri.conf.json`, `ui/index.html`):** Bump `0.3.0 -> 0.3.1` as single source of truth enforced by CI.
