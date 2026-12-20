@@ -13,6 +13,7 @@ use config::Config;
 use engine::{Engine, Snapshot};
 
 use chrono::Local;
+use i_slint_backend_winit::{winit::window::ResizeDirection, WinitWindowAccessor};
 use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 
 use std::{
@@ -56,13 +57,13 @@ fn default_window_size() -> (u32, u32) {
         }
         let (sw, sh) = unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) };
         if sw >= 1920 && sh >= 1080 {
-            return (820, 650);
+            return (820, 660);
         }
-        return (430, 650);
+        return (430, 660);
     }
     #[cfg(not(target_os = "windows"))]
     {
-        (820, 650)
+        (820, 660)
     }
 }
 
@@ -75,7 +76,7 @@ fn save_window_state(ui: &AppWindow, state: &mut UiState) {
         let scale = win.scale_factor().max(1.0);
         let phys = win.size();
         let lw = ((phys.width as f32 / scale).round() as u32).clamp(420, 3840);
-        let lh = ((phys.height as f32 / scale).round() as u32).clamp(580, 2160);
+        let lh = ((phys.height as f32 / scale).round() as u32).clamp(640, 2160);
         state.config.window_width = Some(lw);
         state.config.window_height = Some(lh);
     }
@@ -191,6 +192,7 @@ fn update_ui(ui: &AppWindow, state: &mut UiState) {
     let bits = state.config.speed_unit == "bits";
 
     ui.set_dark_mode(state.dark_mode);
+    ui.set_is_maximized(ui.window().is_maximized());
     ui.set_running(s.running);
     ui.set_date_text(Local::now().format("%b %d, %Y").to_string().into());
     ui.set_since_text(
@@ -344,9 +346,15 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     ui.window()
         .set_size(slint::LogicalSize::new(init_w as f32, init_h as f32));
+    ui.window().with_winit_window(|w| {
+        w.set_min_inner_size(Some(
+            i_slint_backend_winit::winit::dpi::LogicalSize::new(420.0_f64, 640.0_f64),
+        ));
+    });
     if config.window_maximized {
         ui.window().set_maximized(true);
     }
+    ui.set_is_maximized(config.window_maximized);
 
     ui.set_backend_text(backend_name().into());
     ui.set_draft_theme(config.theme.clone().into());
@@ -555,6 +563,75 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         ui.on_open_url(|url| {
             open_path_or_url(url.as_str());
+        });
+    }
+
+    // Custom titlebar: drag window
+    {
+        let weak = ui.as_weak();
+        ui.on_drag_window(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.window().with_winit_window(|w| {
+                    let _ = w.drag_window();
+                });
+            }
+        });
+    }
+
+    // Custom titlebar: 8-edge/corner resize
+    {
+        let weak = ui.as_weak();
+        ui.on_drag_resize(move |dir| {
+            let direction = match dir {
+                0 => ResizeDirection::North,
+                1 => ResizeDirection::South,
+                2 => ResizeDirection::West,
+                3 => ResizeDirection::East,
+                4 => ResizeDirection::NorthWest,
+                5 => ResizeDirection::NorthEast,
+                6 => ResizeDirection::SouthWest,
+                7 => ResizeDirection::SouthEast,
+                _ => return,
+            };
+            if let Some(ui) = weak.upgrade() {
+                ui.window().with_winit_window(|w| {
+                    let _ = w.drag_resize_window(direction);
+                });
+            }
+        });
+    }
+
+    // Custom titlebar: minimize
+    {
+        let weak = ui.as_weak();
+        ui.on_minimize_window(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.window().set_minimized(true);
+            }
+        });
+    }
+
+    // Custom titlebar: maximize / restore
+    {
+        let weak = ui.as_weak();
+        ui.on_toggle_maximize(move || {
+            if let Some(ui) = weak.upgrade() {
+                let next = !ui.window().is_maximized();
+                ui.window().set_maximized(next);
+                ui.set_is_maximized(next);
+            }
+        });
+    }
+
+    // Custom titlebar: close
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_close_window(move || {
+            if let Some(ui) = weak.upgrade() {
+                save_window_state(&ui, &mut st.borrow_mut());
+            }
+            let _ = slint::quit_event_loop();
         });
     }
 

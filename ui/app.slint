@@ -52,6 +52,75 @@ component BrandLogo inherits Rectangle {
     }
 }
 
+component TitleBarButton inherits Rectangle {
+    in property <int> kind; // 0=minimize, 1=maximize, 2=restore, 3=close
+    in property <color> icon-clr;
+    in property <color> hover-bg;
+    in property <bool> is-close: false;
+    callback clicked();
+
+    width: 44px;
+    height: 36px;
+    background: tb-touch.has-hover ? (is-close ? #D9383A : hover-bg) : transparent;
+    animate background { duration: 120ms; easing: ease-out; }
+
+    property <color> fg: (is-close && tb-touch.has-hover) ? #FFFFFF : icon-clr;
+
+    if kind == 0: Path {
+        width: 11px;
+        height: 11px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        stroke: fg;
+        stroke-width: 1.2px;
+        fill: transparent;
+        commands: "M1 6h10";
+    }
+    if kind == 1: Path {
+        width: 11px;
+        height: 11px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        stroke: fg;
+        stroke-width: 1.2px;
+        fill: transparent;
+        commands: "M1.5 1.5h9v9h-9z";
+    }
+    if kind == 2: Path {
+        width: 11px;
+        height: 11px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        stroke: fg;
+        stroke-width: 1.15px;
+        fill: transparent;
+        commands: "M3.5 1.5h7v7M1.5 3.5h7v7h-7z";
+    }
+    if kind == 3: Path {
+        width: 11px;
+        height: 11px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        stroke: fg;
+        stroke-width: 1.25px;
+        fill: transparent;
+        commands: "M2 2l8 8M10 2l-8 8";
+    }
+
+    tb-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 component ActionButton inherits Rectangle {
     in property <string> label;
     in property <color> bg-color;
@@ -296,11 +365,12 @@ component BottomNavItem inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "NeTracker";
+    no-frame: true;
     icon: @image-url("../icons/icon.png");
     preferred-width: 820px;
-    preferred-height: 650px;
+    preferred-height: 660px;
     min-width: 420px;
-    min-height: 580px;
+    min-height: 640px;
 
     property <bool> compact: root.width < 680px;
     property <bool> narrow-table: (compact ? root.width : root.width - 216px) < 560px;
@@ -310,6 +380,7 @@ export component AppWindow inherits Window {
     changed chart-pixel-w => { root.chart-resized(); }
 
     in-out property <int> active-tab: 0; // 0=Overview, 1=Applications, 2=Settings, 3=About
+    in-out property <bool> is-maximized: false;
     in-out property <bool> dark-mode: true;
     in-out property <bool> running: false;
     in-out property <string> date-text: "";
@@ -359,6 +430,11 @@ export component AppWindow inherits Window {
     callback chart-resized();
     callback open-url(string);
     callback open-data-folder();
+    callback drag-window();
+    callback drag-resize(int);
+    callback minimize-window();
+    callback toggle-maximize();
+    callback close-window();
 
     // Design tokens
     property <color> c-bg: dark-mode ? #0D1012 : #F5F7F6;
@@ -377,65 +453,118 @@ export component AppWindow inherits Window {
     background: c-bg;
     animate background { duration: 180ms; easing: ease-out; }
 
+    // Subtle 1px outer frame when not maximized
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        border-width: root.is-maximized ? 0px : 1px;
+        border-color: c-line;
+        background: transparent;
+    }
+
     VerticalLayout {
         x: 0px;
         y: 0px;
         width: root.width;
         height: root.height;
-        // Compact top bar (only when width < 680px)
-        if compact: Rectangle {
-            height: 52px;
+
+        // Custom integrated titlebar (all platforms)
+        Rectangle {
+            height: 36px;
             background: c-surface;
 
+            // Draggable empty area behind controls
+            TouchArea {
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                        root.drag-window();
+                    }
+                }
+                double-clicked => { root.toggle-maximize(); }
+            }
+
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 14px;
+                padding-left: 12px;
+                padding-right: 0px;
                 alignment: space-between;
 
+                // Left: brand + active tab hint
                 HorizontalLayout {
-                    spacing: 9px;
+                    spacing: 8px;
                     alignment: start;
 
                     BrandLogo {
-                        width: 26px;
-                        height: 26px;
+                        width: 18px;
+                        height: 18px;
                         y: (parent.height - self.height) / 2;
                     }
                     Text {
                         text: "NeTracker";
                         color: c-text;
-                        font-size: 16px;
-                        font-weight: 700;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: active-tab == 0 ? "Overview" : (active-tab == 1 ? "Applications" : (active-tab == 2 ? "Settings" : "About"));
+                        color: c-muted;
+                        font-size: 11px;
                         vertical-alignment: center;
                     }
                 }
 
+                // Right: compact utilities + window controls
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: 0px;
                     alignment: end;
 
-                    Rectangle {
-                        width: 8px;
-                        height: 8px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 4px;
-                        background: running ? c-green : c-danger;
+                    if compact: HorizontalLayout {
+                        spacing: 8px;
+                        padding-right: 6px;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 4px;
+                            background: running ? c-green : c-danger;
+                        }
+                        ActionButton {
+                            label: dark-mode ? "Light" : "Dark";
+                            bg-color: c-bg;
+                            bg-hover: c-raised;
+                            border-clr: c-line;
+                            text-clr: c-text;
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.toggle-theme(); }
+                        }
                     }
 
-                    ActionButton {
-                        label: dark-mode ? "Light" : "Dark";
-                        bg-color: c-bg;
-                        bg-hover: c-raised;
-                        border-clr: c-line;
-                        text-clr: c-text;
-                        height: 30px;
-                        y: (parent.height - self.height) / 2;
-                        clicked => { root.toggle-theme(); }
+                    TitleBarButton {
+                        kind: 0;
+                        icon-clr: c-muted;
+                        hover-bg: c-hover;
+                        clicked => { root.minimize-window(); }
+                    }
+                    TitleBarButton {
+                        kind: root.is-maximized ? 2 : 1;
+                        icon-clr: c-muted;
+                        hover-bg: c-hover;
+                        clicked => { root.toggle-maximize(); }
+                    }
+                    TitleBarButton {
+                        kind: 3;
+                        icon-clr: c-muted;
+                        hover-bg: c-hover;
+                        is-close: true;
+                        clicked => { root.close-window(); }
                     }
                 }
             }
         }
-        if compact: Rectangle { height: 1px; background: c-line; }
+        Rectangle { height: 1px; background: c-line; }
 
         // Body: optional Left Sidebar + Main Content
         HorizontalLayout {
@@ -762,10 +891,10 @@ export component AppWindow inherits Window {
                         Text { text: "Now"; color: c-muted; font-size: 11px; }
                     }
 
-                    Rectangle { height: 22px; }
+                    if !compact: Rectangle { height: 22px; }
 
-                    // Applications shortcut card (replaces squished table header)
-                    Rectangle {
+                    // Applications shortcut card (wide mode only; compact mode uses bottom bar)
+                    if !compact: Rectangle {
                         height: 64px;
                         border-radius: 12px;
                         background: apps-shortcut.has-hover ? c-raised : c-surface;
@@ -1717,6 +1846,64 @@ export component AppWindow inherits Window {
             font-weight: 500;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+    }
+
+    // 8-edge/corner resize handles for frameless window
+    if !root.is-maximized: TouchArea {
+        x: 10px; y: 0px; width: root.width - 20px; height: 5px;
+        mouse-cursor: ns-resize;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.drag-resize(0); }
+        }
+    }
+    if !root.is-maximized: TouchArea {
+        x: 10px; y: root.height - 5px; width: root.width - 20px; height: 5px;
+        mouse-cursor: ns-resize;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.drag-resize(1); }
+        }
+    }
+    if !root.is-maximized: TouchArea {
+        x: 0px; y: 10px; width: 5px; height: root.height - 20px;
+        mouse-cursor: ew-resize;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.drag-resize(2); }
+        }
+    }
+    if !root.is-maximized: TouchArea {
+        x: root.width - 5px; y: 10px; width: 5px; height: root.height - 20px;
+        mouse-cursor: ew-resize;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.drag-resize(3); }
+        }
+    }
+    if !root.is-maximized: TouchArea {
+        x: 0px; y: 0px; width: 10px; height: 10px;
+        mouse-cursor: nwse-resize;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.drag-resize(4); }
+        }
+    }
+    if !root.is-maximized: TouchArea {
+        x: root.width - 10px; y: 0px; width: 10px; height: 10px;
+        mouse-cursor: nesw-resize;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.drag-resize(5); }
+        }
+    }
+    if !root.is-maximized: TouchArea {
+        x: 0px; y: root.height - 10px; width: 10px; height: 10px;
+        mouse-cursor: nesw-resize;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.drag-resize(6); }
+        }
+    }
+    if !root.is-maximized: TouchArea {
+        x: root.width - 10px; y: root.height - 10px; width: 10px; height: 10px;
+        mouse-cursor: nwse-resize;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.drag-resize(7); }
         }
     }
 }

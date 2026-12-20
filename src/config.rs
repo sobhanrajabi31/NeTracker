@@ -49,6 +49,6 @@ impl Config {
         }
 
         self.window_width = self.window_width.map(|w| w.clamp(420, 3840));
-        self.window_height = self.window_height.map(|h| h.clamp(580, 2160));
+        self.window_height = self.window_height.map(|h| h.clamp(640, 2160));
     }
 }
