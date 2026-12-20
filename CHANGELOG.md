@@ -2,6 +2,11 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.5] - 2026-12-20
+
+- **Frameless custom titlebar (`ui/app.slint`, `src/main.rs`, `Cargo.toml`):** Enable `no-frame: true` with an integrated `36px` titlebar (vector logo, active tab indicator, minimize/maximize/restore/close controls) styled for dark/light themes.
+- **Native drag & 8-edge resize (`src/main.rs`, `ui/app.slint`):** Wire `i-slint-backend-winit` `WinitWindowAccessor` for native OS `drag_window()` (plus double-click maximize) and 8-edge/corner `drag_resize_window(ResizeDirection)` across Windows, macOS, and Linux.
+
 ## [0.3.4] - 2026-12-20
 
 - **4-tab responsive layout (`ui/app.slint`):** Left sidebar (`216px`) on wide windows switching to bottom navigation bar (`< 680px`) with `Overview`, `Applications`, `Settings`, and `About` tabs; add Applications shortcut card on Overview and `About` card with version, backend, updates link, GitHub link, and local data folder opener (`src/storage.rs`, `src/main.rs`).
