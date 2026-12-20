@@ -133,20 +133,20 @@ impl NetrackerApp {
         visuals.extreme_bg_color = p.bg;
         visuals.override_text_color = Some(p.text);
         visuals.widgets.noninteractive.bg_fill = p.surface;
-        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
-        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.line);
+        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
         visuals.widgets.inactive.bg_fill = p.surface;
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, p.line);
-        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.line);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
         visuals.widgets.inactive.rounding = Rounding::same(8.0);
         visuals.widgets.hovered.bg_fill = p.hover;
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.line);
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.line);
         visuals.widgets.hovered.rounding = Rounding::same(8.0);
         visuals.widgets.active.bg_fill = p.hover;
-        visuals.widgets.active.bg_stroke = Stroke::new(1.0, p.green);
+        visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.green);
         visuals.widgets.active.rounding = Rounding::same(8.0);
         visuals.selection.bg_fill = p.green.linear_multiply(0.22);
-        visuals.selection.stroke = Stroke::new(1.0, p.green);
+        visuals.selection.stroke = Stroke::new(1.0_f32, p.green);
 
         ctx.set_visuals(visuals);
     }
@@ -169,7 +169,7 @@ impl NetrackerApp {
             let y = rect.top() + (i as f32 / 3.0) * rect.height();
             painter.line_segment(
                 [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-                Stroke::new(1.0, p.graph),
+                Stroke::new(1.0_f32, p.graph),
             );
         }
 
@@ -208,8 +208,8 @@ impl NetrackerApp {
         Self::fill_area(&painter, rect.bottom(), &down_pts, p.green.linear_multiply(0.14));
         Self::fill_area(&painter, rect.bottom(), &up_pts, p.blue.linear_multiply(0.12));
 
-        painter.add(egui::Shape::line(down_pts, Stroke::new(2.0, p.green)));
-        painter.add(egui::Shape::line(up_pts, Stroke::new(1.75, p.blue)));
+        painter.add(egui::Shape::line(down_pts, Stroke::new(2.0_f32, p.green)));
+        painter.add(egui::Shape::line(up_pts, Stroke::new(1.75_f32, p.blue)));
     }
 
     fn fill_area(painter: &egui::Painter, base_y: f32, pts: &[Pos2], color: Color32) {
@@ -260,6 +260,7 @@ impl NetrackerApp {
         }
 
         let mut open = self.settings_open;
+        let mut should_close = false;
         let mut should_quit = false;
 
         egui::Window::new("Settings")
@@ -271,7 +272,7 @@ impl NetrackerApp {
             .frame(
                 Frame::window(&ctx.style())
                     .fill(p.surface)
-                    .stroke(Stroke::new(1.0, p.line))
+                    .stroke(Stroke::new(1.0_f32, p.line))
                     .rounding(Rounding::same(12.0))
                     .inner_margin(Margin::same(20.0)),
             )
@@ -408,7 +409,7 @@ impl NetrackerApp {
                                     self.config = next;
                                     self.settings_error = None;
                                     self.apply_theme(ctx);
-                                    open = false;
+                                    should_close = true;
                                 }
                                 Err(err) => {
                                     self.settings_error = Some(err);
@@ -419,7 +420,7 @@ impl NetrackerApp {
                 });
             });
 
-        self.settings_open = open;
+        self.settings_open = open && !should_close;
         if should_quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -504,7 +505,7 @@ impl eframe::App for NetrackerApp {
                         };
                         Frame::none()
                             .fill(p.surface)
-                            .stroke(Stroke::new(1.0, p.line))
+                            .stroke(Stroke::new(1.0_f32, p.line))
                             .rounding(Rounding::same(999.0))
                             .inner_margin(Margin::symmetric(12.0, 5.0))
                             .show(ui, |ui| {
@@ -531,7 +532,7 @@ impl eframe::App for NetrackerApp {
                 {
                     Frame::none()
                         .fill(p.danger.linear_multiply(0.12))
-                        .stroke(Stroke::new(1.0, p.danger.linear_multiply(0.45)))
+                        .stroke(Stroke::new(1.0_f32, p.danger.linear_multiply(0.45)))
                         .rounding(Rounding::same(8.0))
                         .inner_margin(Margin::symmetric(14.0, 10.0))
                         .show(ui, |ui| {
@@ -544,7 +545,7 @@ impl eframe::App for NetrackerApp {
                 let total_bytes = self.snapshot.download.saturating_add(self.snapshot.upload);
                 Frame::none()
                     .fill(p.surface)
-                    .stroke(Stroke::new(1.0, p.line))
+                    .stroke(Stroke::new(1.0_f32, p.line))
                     .rounding(Rounding::same(12.0))
                     .inner_margin(Margin::same(22.0))
                     .show(ui, |ui| {
@@ -639,7 +640,7 @@ impl eframe::App for NetrackerApp {
                     ui.label(RichText::new("Applications").size(15.0).strong().color(p.text));
                     Frame::none()
                         .fill(p.surface)
-                        .stroke(Stroke::new(1.0, p.line))
+                        .stroke(Stroke::new(1.0_f32, p.line))
                         .rounding(Rounding::same(999.0))
                         .inner_margin(Margin::symmetric(8.0, 2.0))
                         .show(ui, |ui| {
@@ -747,7 +748,7 @@ impl eframe::App for NetrackerApp {
                                     Pos2::new(row_rect.left(), row_rect.bottom()),
                                     Pos2::new(row_rect.right(), row_rect.bottom()),
                                 ],
-                                Stroke::new(1.0, p.line.linear_multiply(0.6)),
+                                Stroke::new(1.0_f32, p.line.linear_multiply(0.6)),
                             );
                         }
                     });
