@@ -8,7 +8,7 @@ A lightweight, privacy-first, real-time network usage monitor for Windows, macOS
 
 ## Overview
 
-NeTracker tracks per-application download and upload traffic locally with zero cloud sync, analytics, or persistent daemons. Built in pure Rust with `eframe`/`egui`, it runs a background monitoring thread only while the app is open.
+NeTracker tracks per-application download and upload traffic locally with zero cloud sync, analytics, or persistent daemons. Built with Rust and Tauri v2, it runs a background monitoring thread only while the app is open.
 
 ## Features
 
@@ -23,8 +23,8 @@ NeTracker tracks per-application download and upload traffic locally with zero c
 
 | Platform | Backend | Requirements & Notes |
 | --- | --- | --- |
-| Windows 10/11 x64 | ETW (`native/windows.cpp`) | No WebView2 required. Run as administrator if ETW access is denied. |
-| Linux x64 | NetHogs (`nethogs`) | Install `nethogs` and OpenGL/X11/Wayland runtime libs. Requires packet-capture permissions. |
+| Windows 10/11 x64 | ETW (`native/windows.cpp`) | Edge WebView2 Runtime. Run as administrator if ETW access is denied. Auto-start does not elevate privileges. |
+| Linux x64 | NetHogs (`nethogs`) | Install `nethogs` and WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev` for builds). Requires packet-capture permissions. Tray support depends on desktop environment. |
 | macOS ARM64 & Intel | `nettop` (built-in) | Ad-hoc signed, not notarized. |
 
 ## Releases & Versioning
