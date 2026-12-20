@@ -47,6 +47,7 @@ mod imp {
             menu.append(&quit_item).map_err(|e| e.to_string())?;
 
             let icon = load_icon()?;
+            #[allow(unused_mut)]
             let mut builder = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
                 .with_tooltip("NeTracker")
