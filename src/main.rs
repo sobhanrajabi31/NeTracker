@@ -17,6 +17,7 @@ use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 
 use std::{
     cell::RefCell,
+    process::Command,
     rc::Rc,
     time::Duration,
 };
@@ -34,6 +35,33 @@ struct UiState {
     dark_mode: bool,
     refresh_timer: Timer,
     toast_timer: Timer,
+}
+
+fn backend_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Windows ETW"
+    } else if cfg!(target_os = "macos") {
+        "macOS nettop"
+    } else {
+        "Linux NetHogs"
+    }
+}
+
+fn open_path_or_url(target: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("cmd")
+            .args(["/C", "start", "", target])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg(target).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = Command::new("xdg-open").arg(target).spawn();
+    }
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -254,6 +282,13 @@ fn start_refresh_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Use synchronous software rendering on Windows to prevent
+    // OpenGL/WGL swapchain tearing and transparent gaps during resize.
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        std::env::set_var("SLINT_BACKEND", "winit-software");
+    }
+
     let mut config = storage::load::<Config>("config.json").unwrap_or_default();
     config.validate();
 
@@ -261,6 +296,13 @@ fn main() -> Result<(), slint::PlatformError> {
     let dark_mode = resolve_dark(&config.theme);
 
     let ui = AppWindow::new()?;
+    ui.set_backend_text(backend_name().into());
+    ui.set_draft_theme(config.theme.clone().into());
+    ui.set_draft_refresh_ms(config.refresh_ms as i32);
+    ui.set_draft_units(config.speed_unit.clone().into());
+    if let Ok(dir) = storage::directory() {
+        ui.set_data_folder_text(dir.display().to_string().into());
+    }
 
     let state = Rc::new(RefCell::new(UiState {
         config,
@@ -287,6 +329,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = st.borrow_mut();
                 s.dark_mode = !s.dark_mode;
                 s.config.theme = if s.dark_mode { "dark" } else { "light" }.into();
+                ui.set_draft_theme(s.config.theme.clone().into());
                 let _ = storage::save("config.json", &s.config);
                 let msg = if s.dark_mode {
                     "Dark appearance"
@@ -333,7 +376,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Open settings
+    // Open settings tab
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
@@ -368,7 +411,6 @@ fn main() -> Result<(), slint::PlatformError> {
                             s.dark_mode = resolve_dark(&next.theme);
                             s.config = next;
                             ui.set_settings_error("".into());
-                            ui.set_settings_open(false);
                             update_ui(&ui, &mut s);
                             show_toast(&ui, &mut s, "Changes saved");
                         }
@@ -394,7 +436,6 @@ fn main() -> Result<(), slint::PlatformError> {
                 match s.engine.reset() {
                     Ok(()) => {
                         ui.set_settings_error("".into());
-                        ui.set_settings_open(false);
                         update_ui(&ui, &mut s);
                         show_toast(&ui, &mut s, "Usage reset");
                     }
@@ -425,6 +466,22 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.hover_idx = Some(idx);
                     update_chart_and_tooltip(&ui, &s);
                 }
+            }
+        });
+    }
+
+    // Open external URL
+    {
+        ui.on_open_url(|url| {
+            open_path_or_url(url.as_str());
+        });
+    }
+
+    // Open data folder
+    {
+        ui.on_open_data_folder(|| {
+            if let Ok(dir) = storage::directory() {
+                open_path_or_url(&dir.to_string_lossy());
             }
         });
     }

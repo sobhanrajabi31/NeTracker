@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
 };
 
-fn directory() -> Result<PathBuf, String> {
+pub fn directory() -> Result<PathBuf, String> {
     let dirs = ProjectDirs::from(
         "app",
         "Netracker",

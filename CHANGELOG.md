@@ -4,9 +4,11 @@ All notable changes to NeTracker follow [Semantic Versioning](https://semver.org
 
 ## [0.3.4] - 2026-12-20
 
-- **Native Slint UI (`ui/app.slint`, `src/main.rs`, `src/chart.rs`, `Cargo.toml`, `build.rs`):** Migrate desktop UI from Tauri v2/WebView2 to native Slint `1.9` (`femtovg` + software fallback) with dark/light palettes, animated settings modal, toast pill, expandable per-app breakdown drawers, animated usage bars, and pure-Rust anti-aliased RGBA8 60s bandwidth chart with hover crosshair/tooltip.
-- **Cleanup:** Remove `src/tray.rs`, `tauri.conf.json`, `capabilities/default.json`, and `ui/{index.html,style.css,app.js,logo.svg}`.
-- **CI (`.github/workflows/build.yml`):** Switch Linux build dependencies to Slint/fontconfig/X11/Wayland/OpenGL packages.
+- **4-tab responsive layout (`ui/app.slint`):** Left sidebar (`216px`) on wide windows switching to bottom navigation bar (`< 680px`) with `Overview`, `Applications`, `Settings`, and `About` tabs; add Applications shortcut card on Overview and `About` card with version, backend, updates link, GitHub link, and local data folder opener (`src/storage.rs`, `src/main.rs`).
+- **Table alignment (`ui/app.slint`):** Lock numeric columns to fixed pixel widths (`92px`, or `82px`/`86px` in narrow view) with `horizontal-stretch: 1` + `overflow: elide` on `Application` so headers and rows align across every width.
+- **Windows resize fix (`src/main.rs`):** Default `SLINT_BACKEND=winit-software` on Windows to stop asynchronous OpenGL/WGL swapchain tearing and transparent gaps during window resize.
+- **Native Slint UI (`ui/app.slint`, `src/chart.rs`, `Cargo.toml`, `build.rs`):** Dark/light palettes, animated usage bars, expandable per-app breakdown drawers, toast pill, and pure-Rust anti-aliased RGBA8 60s bandwidth chart with hover crosshair/tooltip.
+- **Cleanup & CI:** Remove Tauri files (`src/tray.rs`, `tauri.conf.json`, `capabilities/default.json`, `ui/{index.html,style.css,app.js,logo.svg}`) and switch Linux CI deps to Slint/fontconfig/X11/Wayland/OpenGL.
 
 ## [0.3.2] - 2026-12-20
 

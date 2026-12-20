@@ -86,19 +86,195 @@ component SegmentOption inherits Rectangle {
     }
 }
 
+component NavIcon inherits Rectangle {
+    in property <int> kind; // 0=overview, 1=apps, 2=settings, 3=about
+    in property <color> icon-color;
+    width: 20px;
+    height: 20px;
+    background: transparent;
+
+    if kind == 0: Path {
+        width: 18px;
+        height: 18px;
+        x: 1px;
+        y: 1px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: icon-color;
+        commands: "M3 3h8v8H3V3zm10 0h8v5h-8V3zM3 13h8v8H3v-8zm10-3h8v11h-8V10z";
+    }
+    if kind == 1: Path {
+        width: 18px;
+        height: 18px;
+        x: 1px;
+        y: 1px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: icon-color;
+        stroke-width: 2px;
+        commands: "M4 6h16M4 12h16M4 18h10";
+    }
+    if kind == 2: Path {
+        width: 18px;
+        height: 18px;
+        x: 1px;
+        y: 1px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: icon-color;
+        stroke-width: 2px;
+        commands: "M4 7h7m4 0h5M4 17h3m4 0h9M13 5a2 2 0 1 0 0 4 2 2 0 1 0 0-4M9 15a2 2 0 1 0 0 4 2 2 0 1 0 0-4";
+    }
+    if kind == 3: Path {
+        width: 18px;
+        height: 18px;
+        x: 1px;
+        y: 1px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: icon-color;
+        stroke-width: 2px;
+        commands: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20zM12 11v5M12 8h.01";
+    }
+}
+
+component SidebarItem inherits Rectangle {
+    in property <string> label;
+    in property <int> icon-kind;
+    in property <bool> active;
+    in property <string> badge: "";
+    in property <color> active-bg;
+    in property <color> hover-bg;
+    in property <color> text-active;
+    in property <color> text-muted;
+    in property <color> badge-bg;
+    in property <color> badge-border;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 10px;
+    background: active ? active-bg : (touch.has-hover ? hover-bg : transparent);
+    animate background { duration: 150ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        alignment: start;
+
+        NavIcon {
+            kind: icon-kind;
+            icon-color: active ? text-active : text-muted;
+            y: (parent.height - self.height) / 2;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: label;
+            color: active ? text-active : text-muted;
+            font-size: 13px;
+            font-weight: active ? 600 : 500;
+            vertical-alignment: center;
+        }
+
+        if badge != "": Rectangle {
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: badge-bg;
+            border-width: 1px;
+            border-color: badge-border;
+
+            HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 7px;
+                Text {
+                    text: badge;
+                    color: text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component BottomNavItem inherits Rectangle {
+    in property <string> label;
+    in property <int> icon-kind;
+    in property <bool> active;
+    in property <color> active-bg;
+    in property <color> text-active;
+    in property <color> text-muted;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    height: 54px;
+    background: transparent;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+
+        Rectangle {
+            width: 52px;
+            height: 30px;
+            x: (parent.width - self.width) / 2;
+            border-radius: 15px;
+            background: active ? active-bg : transparent;
+            animate background { duration: 150ms; easing: ease-out; }
+
+            NavIcon {
+                kind: icon-kind;
+                icon-color: active ? text-active : text-muted;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+
+        Text {
+            text: label;
+            color: active ? text-active : text-muted;
+            font-size: 11px;
+            font-weight: active ? 600 : 400;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "NeTracker";
     icon: @image-url("../icons/icon.png");
-    preferred-width: 1060px;
-    preferred-height: 790px;
-    min-width: 780px;
+    preferred-width: 1020px;
+    preferred-height: 740px;
+    min-width: 420px;
     min-height: 580px;
 
+    property <bool> compact: root.width < 680px;
+    property <bool> narrow-table: (compact ? root.width : root.width - 216px) < 560px;
+
+    in-out property <int> active-tab: 0; // 0=Overview, 1=Applications, 2=Settings, 3=About
     in-out property <bool> dark-mode: true;
     in-out property <bool> running: false;
     in-out property <string> date-text: "";
     in-out property <string> since-text: "Starting monitor...";
     in-out property <string> version-text: "v0.3.4";
+    in-out property <string> backend-text: "Windows ETW";
+    in-out property <string> data-folder-text: "";
+    in-out property <string> repo-url: "https://github.com/sobhanrajabi31/NeTracker";
     in-out property <string> error-text: "";
     in-out property <string> total-text: "0 B";
     in-out property <string> download-text: "0 B";
@@ -120,7 +296,6 @@ export component AppWindow inherits Window {
     in-out property <bool> sort-asc: false;
     in-out property <string> expanded-app: "";
 
-    in-out property <bool> settings-open: false;
     in-out property <string> draft-theme: "system";
     in-out property <int> draft-refresh-ms: 1000;
     in-out property <string> draft-units: "bytes";
@@ -138,12 +313,15 @@ export component AppWindow inherits Window {
     callback reset-usage();
     callback quit-app();
     callback chart-hover(float);
+    callback open-url(string);
+    callback open-data-folder();
 
     // Design tokens
     property <color> c-bg: dark-mode ? #0D1012 : #F5F7F6;
     property <color> c-surface: dark-mode ? #14181B : #FFFFFF;
     property <color> c-raised: dark-mode ? #1A2024 : #EEF2F0;
     property <color> c-hover: dark-mode ? #181E22 : #F0F4F2;
+    property <color> c-nav-active: dark-mode ? #232C32 : #E6EFEA;
     property <color> c-text: dark-mode ? #EDF1F0 : #161F1C;
     property <color> c-muted: dark-mode ? #84918C : #65726C;
     property <color> c-line: dark-mode ? #232A2E : #DCE3DF;
@@ -153,878 +331,1285 @@ export component AppWindow inherits Window {
     property <color> c-on-accent: dark-mode ? #0D1012 : #FFFFFF;
 
     background: c-bg;
-    animate background { duration: 200ms; easing: ease-out; }
+    animate background { duration: 180ms; easing: ease-out; }
 
-    // Main layout
     VerticalLayout {
-        padding-left: 36px;
-        padding-right: 36px;
-        padding-top: 20px;
-        padding-bottom: 14px;
-        spacing: 0px;
-
-        // Header
-        HorizontalLayout {
-            height: 44px;
-            alignment: space-between;
+        // Compact top bar (only when width < 680px)
+        if compact: Rectangle {
+            height: 52px;
+            background: c-surface;
 
             HorizontalLayout {
-                spacing: 10px;
-                alignment: start;
+                padding-left: 16px;
+                padding-right: 14px;
+                alignment: space-between;
 
-                Image {
-                    source: @image-url("../icons/icon.png");
-                    width: 30px;
-                    height: 30px;
-                    y: (parent.height - self.height) / 2;
+                HorizontalLayout {
+                    spacing: 9px;
+                    alignment: start;
+
+                    Image {
+                        source: @image-url("../icons/icon.png");
+                        width: 26px;
+                        height: 26px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        text: "NeTracker";
+                        color: c-text;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
                 }
 
-                Text {
-                    text: "netracker";
-                    color: c-text;
-                    font-size: 21px;
-                    font-weight: 700;
-                    vertical-alignment: center;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        background: running ? c-green : c-danger;
+                    }
+
+                    ActionButton {
+                        label: dark-mode ? "Light" : "Dark";
+                        bg-color: c-bg;
+                        bg-hover: c-raised;
+                        border-clr: c-line;
+                        text-clr: c-text;
+                        height: 30px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.toggle-theme(); }
+                    }
+                }
+            }
+        }
+        if compact: Rectangle { height: 1px; background: c-line; }
+
+        // Body: optional Left Sidebar + Main Content
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            // Left Sidebar (wide mode)
+            if !compact: Rectangle {
+                width: 216px;
+                background: c-surface;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
+
+                    // Brand
+                    HorizontalLayout {
+                        height: 44px;
+                        padding-left: 6px;
+                        spacing: 10px;
+                        alignment: start;
+
+                        Image {
+                            source: @image-url("../icons/icon.png");
+                            width: 28px;
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: "NeTracker";
+                            color: c-text;
+                            font-size: 17px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle { height: 10px; }
+
+                    SidebarItem {
+                        label: "Overview";
+                        icon-kind: 0;
+                        active: active-tab == 0;
+                        active-bg: c-nav-active;
+                        hover-bg: c-hover;
+                        text-active: c-text;
+                        text-muted: c-muted;
+                        badge-bg: c-bg;
+                        badge-border: c-line;
+                        clicked => { root.active-tab = 0; }
+                    }
+                    SidebarItem {
+                        label: "Applications";
+                        icon-kind: 1;
+                        active: active-tab == 1;
+                        badge: app-count;
+                        active-bg: c-nav-active;
+                        hover-bg: c-hover;
+                        text-active: c-text;
+                        text-muted: c-muted;
+                        badge-bg: c-bg;
+                        badge-border: c-line;
+                        clicked => { root.active-tab = 1; }
+                    }
+                    SidebarItem {
+                        label: "Settings";
+                        icon-kind: 2;
+                        active: active-tab == 2;
+                        active-bg: c-nav-active;
+                        hover-bg: c-hover;
+                        text-active: c-text;
+                        text-muted: c-muted;
+                        badge-bg: c-bg;
+                        badge-border: c-line;
+                        clicked => {
+                            root.reset-confirm = false;
+                            root.settings-error = "";
+                            root.open-settings();
+                            root.active-tab = 2;
+                        }
+                    }
+                    SidebarItem {
+                        label: "About";
+                        icon-kind: 3;
+                        active: active-tab == 3;
+                        active-bg: c-nav-active;
+                        hover-bg: c-hover;
+                        text-active: c-text;
+                        text-muted: c-muted;
+                        badge-bg: c-bg;
+                        badge-border: c-line;
+                        clicked => { root.active-tab = 3; }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    // Bottom utility strip (no Current Speed card)
+                    Rectangle { height: 1px; background: c-line; }
+                    Rectangle { height: 6px; }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        padding-left: 6px;
+                        padding-right: 2px;
+
+                        HorizontalLayout {
+                            spacing: 7px;
+                            alignment: start;
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 4px;
+                                background: running ? c-green : c-danger;
+                            }
+                            Text {
+                                text: running ? "Live" : "Offline";
+                                color: running ? c-green : c-danger;
+                                font-size: 12px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        ActionButton {
+                            label: dark-mode ? "Light" : "Dark";
+                            bg-color: c-bg;
+                            bg-hover: c-raised;
+                            border-clr: c-line;
+                            text-clr: c-text;
+                            height: 28px;
+                            clicked => { root.toggle-theme(); }
+                        }
+                    }
                 }
             }
 
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
+            if !compact: Rectangle { width: 1px; background: c-line; }
 
-                // Live status pill
-                Rectangle {
-                    height: 30px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 15px;
-                    background: c-surface;
-                    border-width: 1px;
-                    border-color: c-line;
+            // Active Tab Content
+            Rectangle {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                background: c-bg;
+                clip: true;
+
+                // ===================== TAB 0: OVERVIEW =====================
+                if active-tab == 0: VerticalLayout {
+                    padding-left: compact ? 18px : 32px;
+                    padding-right: compact ? 18px : 32px;
+                    padding-top: compact ? 18px : 26px;
+                    padding-bottom: 16px;
+                    spacing: 0px;
+
+                    if error-text != "": Rectangle {
+                        height: 38px;
+                        border-radius: 8px;
+                        background: dark-mode ? #2A1918 : #FCECEB;
+                        border-width: 1px;
+                        border-color: c-danger;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Text {
+                                text: error-text;
+                                color: c-danger;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                    if error-text != "": Rectangle { height: 12px; }
 
                     HorizontalLayout {
-                        padding-left: 11px;
-                        padding-right: 12px;
-                        spacing: 7px;
-                        alignment: center;
-
-                        Rectangle {
-                            width: 7px;
-                            height: 7px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 4px;
-                            background: running ? c-green : c-danger;
-                            animate background { duration: 200ms; }
-                        }
-
+                        alignment: space-between;
                         Text {
-                            text: running ? "Live" : "Offline";
-                            color: running ? c-green : c-danger;
+                            text: "Today's network usage";
+                            color: c-muted;
                             font-size: 12px;
                             font-weight: 500;
+                        }
+                        Text {
+                            text: date-text;
+                            color: c-muted;
+                            font-size: 12px;
+                        }
+                    }
+
+                    Rectangle { height: 4px; }
+
+                    Text {
+                        text: total-text;
+                        color: c-text;
+                        font-size: compact ? 38px : 48px;
+                        font-weight: 600;
+                    }
+
+                    Rectangle { height: 16px; }
+
+                    // Metrics: 4 columns on wide, 2x2 grid on compact
+                    if !compact: HorizontalLayout {
+                        spacing: 20px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Text { text: "Downloaded"; color: c-muted; font-size: 12px; }
+                            Text { text: download-text; color: c-green; font-size: 18px; font-weight: 500; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Text { text: "Uploaded"; color: c-muted; font-size: 12px; }
+                            Text { text: upload-text; color: c-blue; font-size: 18px; font-weight: 500; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Text { text: "Receiving"; color: c-muted; font-size: 12px; }
+                            Text { text: down-speed-text; color: c-green; font-size: 18px; font-weight: 500; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Text { text: "Sending"; color: c-muted; font-size: 12px; }
+                            Text { text: up-speed-text; color: c-blue; font-size: 18px; font-weight: 500; }
+                        }
+                    }
+
+                    if compact: VerticalLayout {
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 16px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Downloaded"; color: c-muted; font-size: 11px; }
+                                Text { text: download-text; color: c-green; font-size: 16px; font-weight: 500; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Uploaded"; color: c-muted; font-size: 11px; }
+                                Text { text: upload-text; color: c-blue; font-size: 16px; font-weight: 500; }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Receiving"; color: c-muted; font-size: 11px; }
+                                Text { text: down-speed-text; color: c-green; font-size: 16px; font-weight: 500; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Sending"; color: c-muted; font-size: 11px; }
+                                Text { text: up-speed-text; color: c-blue; font-size: 16px; font-weight: 500; }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 20px; }
+
+                    // Live chart
+                    chart-box := Rectangle {
+                        height: compact ? 140px : 185px;
+                        border-radius: 10px;
+                        background: c-surface;
+                        border-width: 1px;
+                        border-color: c-line;
+                        clip: true;
+
+                        Image {
+                            source: chart-image;
+                            width: parent.width - 12px;
+                            height: parent.height - 12px;
+                            x: 6px;
+                            y: 6px;
+                            image-fit: fill;
+                        }
+
+                        chart-touch := TouchArea {
+                            moved => {
+                                if (self.width > 0px) {
+                                    root.chart-hover(self.mouse-x / self.width);
+                                }
+                            }
+                            pointer-event(ev) => {
+                                if (ev.kind == PointerEventKind.move && self.width > 0px) {
+                                    root.chart-hover(self.mouse-x / self.width);
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            visible: chart-tooltip-visible && chart-touch.has-hover;
+                            opacity: (chart-tooltip-visible && chart-touch.has-hover) ? 1.0 : 0.0;
+                            animate opacity { duration: 120ms; easing: ease-out; }
+                            width: 136px;
+                            height: 60px;
+                            x: min(max(chart-box.width * chart-tooltip-x - self.width / 2, 8px), chart-box.width - self.width - 8px);
+                            y: 10px;
+                            border-radius: 8px;
+                            background: c-raised;
+                            border-width: 1px;
+                            border-color: c-line;
+
+                            VerticalLayout {
+                                padding: 7px;
+                                spacing: 2px;
+                                Text { text: chart-tooltip-time; color: c-muted; font-size: 11px; }
+                                Text { text: chart-tooltip-down; color: c-green; font-size: 11px; }
+                                Text { text: chart-tooltip-up; color: c-blue; font-size: 11px; }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 7px; }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "60s ago"; color: c-muted; font-size: 11px; }
+                        Text { text: peak-text; color: c-muted; font-size: 11px; }
+                        Text { text: "Now"; color: c-muted; font-size: 11px; }
+                    }
+
+                    Rectangle { height: 22px; }
+
+                    // Applications shortcut card (replaces squished table header)
+                    Rectangle {
+                        height: 64px;
+                        border-radius: 12px;
+                        background: apps-shortcut.has-hover ? c-raised : c-surface;
+                        border-width: 1px;
+                        border-color: apps-shortcut.has-hover ? c-green : c-line;
+                        animate background { duration: 150ms; easing: ease-out; }
+                        animate border-color { duration: 150ms; easing: ease-out; }
+
+                        HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            alignment: space-between;
+
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 3px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Text {
+                                        text: "Applications";
+                                        color: c-text;
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        height: 20px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 10px;
+                                        background: c-bg;
+                                        border-width: 1px;
+                                        border-color: c-line;
+                                        HorizontalLayout {
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            Text {
+                                                text: app-count;
+                                                color: c-muted;
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: "Inspect per-app bandwidth, speeds, and breakdown";
+                                    color: c-muted;
+                                    font-size: 12px;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Text {
+                                text: "Open";
+                                color: c-green;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        apps-shortcut := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.active-tab = 1; }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    // Footer
+                    HorizontalLayout {
+                        height: 24px;
+                        alignment: space-between;
+                        Text {
+                            text: since-text;
+                            color: c-muted;
+                            font-size: 11px;
                             vertical-alignment: center;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Local only";
+                                color: c-muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                height: 20px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 10px;
+                                background: c-surface;
+                                border-width: 1px;
+                                border-color: c-line;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    Text {
+                                        text: version-text;
+                                        color: c-muted;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
-                ActionButton {
-                    label: dark-mode ? "Light" : "Dark";
-                    bg-color: c-surface;
-                    bg-hover: c-raised;
-                    border-clr: c-line;
-                    text-clr: c-text;
-                    y: (parent.height - self.height) / 2;
-                    clicked => { root.toggle-theme(); }
+                // ===================== TAB 1: APPLICATIONS =====================
+                if active-tab == 1: VerticalLayout {
+                    padding-left: compact ? 16px : 32px;
+                    padding-right: compact ? 16px : 32px;
+                    padding-top: compact ? 18px : 26px;
+                    padding-bottom: 12px;
+                    spacing: 0px;
+
+                    // Header + search
+                    HorizontalLayout {
+                        height: 38px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: "Applications";
+                                color: c-text;
+                                font-size: compact ? 19px : 22px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                height: 22px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 11px;
+                                background: c-surface;
+                                border-width: 1px;
+                                border-color: c-line;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    Text {
+                                        text: app-count;
+                                        color: c-muted;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: compact ? 165px : (search-input.has-focus ? 250px : 210px);
+                            animate width { duration: 180ms; easing: ease-out; }
+                            height: 34px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 8px;
+                            background: c-surface;
+                            border-width: 1px;
+                            border-color: search-input.has-focus ? c-green : c-line;
+                            animate border-color { duration: 150ms; easing: ease-out; }
+
+                            search-input := TextInput {
+                                x: 11px;
+                                y: 0px;
+                                width: parent.width - 34px;
+                                height: parent.height;
+                                text <=> root.search-text;
+                                color: c-text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                single-line: true;
+                                edited => { root.search-changed(self.text); }
+                            }
+
+                            if root.search-text == "": Text {
+                                x: 11px;
+                                y: 0px;
+                                width: parent.width - 34px;
+                                height: parent.height;
+                                text: "Search...";
+                                color: c-muted;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+
+                            if root.search-text != "": Rectangle {
+                                x: parent.width - 25px;
+                                y: (parent.height - self.height) / 2;
+                                width: 20px;
+                                height: 20px;
+                                border-radius: 10px;
+                                background: clear-touch.has-hover ? c-raised : transparent;
+                                Text {
+                                    text: "×";
+                                    color: c-muted;
+                                    font-size: 14px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                clear-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.search-text = "";
+                                        root.search-changed("");
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 14px; }
+
+                    // Table header — fixed pixel widths on numeric columns so every row aligns perfectly
+                    Rectangle {
+                        height: 34px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+
+                            TouchArea {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                mouse-cursor: pointer;
+                                clicked => { root.sort-by("name"); }
+                                Text {
+                                    width: parent.width;
+                                    text: sort-key == "name" ? (sort-asc ? "Application ↑" : "Application ↓") : "Application";
+                                    color: sort-key == "name" ? c-text : c-muted;
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: left;
+                                }
+                            }
+                            if !narrow-table: TouchArea {
+                                width: 92px;
+                                mouse-cursor: pointer;
+                                clicked => { root.sort-by("download"); }
+                                Text {
+                                    width: parent.width;
+                                    text: sort-key == "download" ? (sort-asc ? "Download ↑" : "Download ↓") : "Download";
+                                    color: sort-key == "download" ? c-text : c-muted;
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                            if !narrow-table: TouchArea {
+                                width: 92px;
+                                mouse-cursor: pointer;
+                                clicked => { root.sort-by("upload"); }
+                                Text {
+                                    width: parent.width;
+                                    text: sort-key == "upload" ? (sort-asc ? "Upload ↑" : "Upload ↓") : "Upload";
+                                    color: sort-key == "upload" ? c-text : c-muted;
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                            TouchArea {
+                                width: narrow-table ? 82px : 92px;
+                                mouse-cursor: pointer;
+                                clicked => { root.sort-by("speed"); }
+                                Text {
+                                    width: parent.width;
+                                    text: sort-key == "speed" ? (sort-asc ? "Speed ↑" : "Speed ↓") : "Speed";
+                                    color: sort-key == "speed" ? c-text : c-muted;
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                            TouchArea {
+                                width: narrow-table ? 86px : 92px;
+                                mouse-cursor: pointer;
+                                clicked => { root.sort-by("total"); }
+                                Text {
+                                    width: parent.width;
+                                    text: sort-key == "total" ? (sort-asc ? "Total ↑" : "Total ↓") : "Total";
+                                    color: sort-key == "total" ? c-text : c-muted;
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: c-line; }
+
+                    // Scrollable rows
+                    Rectangle {
+                        vertical-stretch: 1;
+                        clip: true;
+
+                        if app-count == 0: Text {
+                            text: search-text == "" ? "Waiting for network activity" : "No matching applications";
+                            color: c-muted;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            y: 42px;
+                        }
+
+                        Flickable {
+                            width: parent.width;
+                            height: parent.height;
+                            viewport-height: rows-layout.preferred-height;
+
+                            rows-layout := VerticalLayout {
+                                width: parent.width;
+
+                                for row in apps: Rectangle {
+                                    property <bool> is-expanded: root.expanded-app == row.process-name;
+                                    background: is-expanded ? c-surface : (row-touch.has-hover ? c-hover : transparent);
+                                    animate background { duration: 140ms; easing: ease-out; }
+
+                                    VerticalLayout {
+                                        Rectangle {
+                                            height: 50px;
+
+                                            HorizontalLayout {
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+                                                spacing: 8px;
+
+                                                // App name + usage bar
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    min-width: 0px;
+                                                    alignment: center;
+                                                    spacing: 6px;
+
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        alignment: start;
+
+                                                        Rectangle {
+                                                            width: 6px;
+                                                            height: 6px;
+                                                            y: (parent.height - self.height) / 2;
+                                                            border-radius: 3px;
+                                                            background: row.active ? c-green : c-muted;
+                                                            opacity: row.active ? 1.0 : 0.35;
+                                                        }
+
+                                                        Text {
+                                                            horizontal-stretch: 1;
+                                                            min-width: 0px;
+                                                            text: row.name;
+                                                            color: c-text;
+                                                            font-size: 13px;
+                                                            vertical-alignment: center;
+                                                            overflow: elide;
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        height: 2px;
+                                                        background: c-line;
+                                                        border-radius: 1px;
+                                                        clip: true;
+
+                                                        Rectangle {
+                                                            x: 0px;
+                                                            y: 0px;
+                                                            height: parent.height;
+                                                            width: parent.width * min(max(row.usage-ratio, 0.0), 1.0);
+                                                            background: c-green;
+                                                            opacity: 0.85;
+                                                            border-radius: 1px;
+                                                            animate width { duration: 280ms; easing: ease-out; }
+                                                        }
+                                                    }
+                                                }
+
+                                                if !narrow-table: Text {
+                                                    width: 92px;
+                                                    text: row.download;
+                                                    color: c-text;
+                                                    font-size: 13px;
+                                                    vertical-alignment: center;
+                                                    horizontal-alignment: right;
+                                                }
+                                                if !narrow-table: Text {
+                                                    width: 92px;
+                                                    text: row.upload;
+                                                    color: c-text;
+                                                    font-size: 13px;
+                                                    vertical-alignment: center;
+                                                    horizontal-alignment: right;
+                                                }
+                                                Text {
+                                                    width: narrow-table ? 82px : 92px;
+                                                    text: row.speed;
+                                                    color: row.active ? c-green : c-muted;
+                                                    font-size: 13px;
+                                                    vertical-alignment: center;
+                                                    horizontal-alignment: right;
+                                                }
+                                                Text {
+                                                    width: narrow-table ? 86px : 92px;
+                                                    text: row.total;
+                                                    color: c-text;
+                                                    font-size: 13px;
+                                                    vertical-alignment: center;
+                                                    horizontal-alignment: right;
+                                                }
+                                            }
+
+                                            row-touch := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    if (root.expanded-app == row.process-name) {
+                                                        root.expanded-app = "";
+                                                    } else {
+                                                        root.expanded-app = row.process-name;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Expandable details drawer
+                                        Rectangle {
+                                            height: is-expanded ? 54px : 0px;
+                                            opacity: is-expanded ? 1.0 : 0.0;
+                                            clip: true;
+                                            animate height { duration: 200ms; easing: ease-out; }
+                                            animate opacity { duration: 160ms; easing: ease-out; }
+
+                                            HorizontalLayout {
+                                                padding-left: 26px;
+                                                padding-right: 12px;
+                                                padding-bottom: 10px;
+                                                spacing: 16px;
+
+                                                VerticalLayout {
+                                                    horizontal-stretch: 3;
+                                                    spacing: 4px;
+                                                    alignment: center;
+                                                    Text {
+                                                        text: "Down " + Math.round(row.down-pct * 100) + "% · Up " + Math.round(row.up-pct * 100) + "%";
+                                                        color: c-muted;
+                                                        font-size: 11px;
+                                                    }
+                                                    Rectangle {
+                                                        height: 5px;
+                                                        border-radius: 3px;
+                                                        background: c-blue;
+                                                        clip: true;
+
+                                                        Rectangle {
+                                                            x: 0px;
+                                                            y: 0px;
+                                                            height: parent.height;
+                                                            width: parent.width * min(max(row.down-pct, 0.0), 1.0);
+                                                            background: c-green;
+                                                            animate width { duration: 240ms; easing: ease-out; }
+                                                        }
+                                                    }
+                                                }
+
+                                                VerticalLayout {
+                                                    horizontal-stretch: 2;
+                                                    spacing: 3px;
+                                                    alignment: center;
+                                                    Text { text: "Current rate"; color: c-muted; font-size: 11px; }
+                                                    Text {
+                                                        text: "↓ " + row.down-speed + "  ↑ " + row.up-speed;
+                                                        color: c-text;
+                                                        font-size: 12px;
+                                                    }
+                                                }
+
+                                                if !narrow-table: VerticalLayout {
+                                                    horizontal-stretch: 2;
+                                                    spacing: 3px;
+                                                    alignment: center;
+                                                    Text { text: "Process"; color: c-muted; font-size: 11px; }
+                                                    Text {
+                                                        text: row.process-name;
+                                                        color: c-text;
+                                                        font-size: 12px;
+                                                        overflow: elide;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle { height: 1px; background: c-line; }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
-                ActionButton {
+                // ===================== TAB 2: SETTINGS =====================
+                if active-tab == 2: Flickable {
+                    width: parent.width;
+                    height: parent.height;
+                    viewport-height: settings-layout.preferred-height;
+
+                    settings-layout := VerticalLayout {
+                        width: parent.width;
+                        padding-left: compact ? 18px : 32px;
+                        padding-right: compact ? 18px : 32px;
+                        padding-top: compact ? 18px : 26px;
+                        padding-bottom: 28px;
+                        spacing: 16px;
+
+                        Text {
+                            text: "Settings";
+                            color: c-text;
+                            font-size: compact ? 20px : 24px;
+                            font-weight: 600;
+                        }
+
+                        Rectangle {
+                            border-radius: 14px;
+                            background: c-surface;
+                            border-width: 1px;
+                            border-color: c-line;
+
+                            VerticalLayout {
+                                padding: compact ? 18px : 24px;
+                                spacing: 14px;
+
+                                // Appearance
+                                Text { text: "Appearance"; color: c-muted; font-size: 12px; font-weight: 600; }
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: "Theme"; color: c-text; font-size: 13px; vertical-alignment: center; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        SegmentOption {
+                                            label: "System";
+                                            selected: draft-theme == "system";
+                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
+                                            clicked => { root.draft-theme = "system"; }
+                                        }
+                                        SegmentOption {
+                                            label: "Dark";
+                                            selected: draft-theme == "dark";
+                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
+                                            clicked => { root.draft-theme = "dark"; }
+                                        }
+                                        SegmentOption {
+                                            label: "Light";
+                                            selected: draft-theme == "light";
+                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
+                                            clicked => { root.draft-theme = "light"; }
+                                        }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: c-line; }
+
+                                // Monitoring
+                                Text { text: "Monitoring"; color: c-muted; font-size: 12px; font-weight: 600; }
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: "Interface refresh"; color: c-text; font-size: 13px; vertical-alignment: center; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        SegmentOption {
+                                            label: "0.5s";
+                                            selected: draft-refresh-ms == 500;
+                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
+                                            clicked => { root.draft-refresh-ms = 500; }
+                                        }
+                                        SegmentOption {
+                                            label: "1s";
+                                            selected: draft-refresh-ms == 1000;
+                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
+                                            clicked => { root.draft-refresh-ms = 1000; }
+                                        }
+                                        SegmentOption {
+                                            label: "2s";
+                                            selected: draft-refresh-ms == 2000;
+                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
+                                            clicked => { root.draft-refresh-ms = 2000; }
+                                        }
+                                        SegmentOption {
+                                            label: "5s";
+                                            selected: draft-refresh-ms == 5000;
+                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
+                                            clicked => { root.draft-refresh-ms = 5000; }
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: "Speed units"; color: c-text; font-size: 13px; vertical-alignment: center; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        SegmentOption {
+                                            label: "Bytes/s";
+                                            selected: draft-units == "bytes";
+                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
+                                            clicked => { root.draft-units = "bytes"; }
+                                        }
+                                        SegmentOption {
+                                            label: "Bits/s";
+                                            selected: draft-units == "bits";
+                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
+                                            clicked => { root.draft-units = "bits"; }
+                                        }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: c-line; }
+
+                                // Data
+                                Text { text: "Data"; color: c-muted; font-size: 12px; font-weight: 600; }
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: "Reset today's usage"; color: c-text; font-size: 13px; vertical-alignment: center; }
+                                    ActionButton {
+                                        label: reset-confirm ? "Confirm reset" : "Reset";
+                                        bg-color: reset-confirm ? (dark-mode ? #2A1918 : #FCECEB) : c-bg;
+                                        bg-hover: c-raised;
+                                        border-clr: reset-confirm ? c-danger : c-line;
+                                        text-clr: c-danger;
+                                        clicked => {
+                                            if (root.reset-confirm) {
+                                                root.reset-confirm = false;
+                                                root.reset-usage();
+                                            } else {
+                                                root.reset-confirm = true;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if settings-error != "": Text {
+                                    text: settings-error;
+                                    color: c-danger;
+                                    font-size: 12px;
+                                }
+
+                                Rectangle { height: 1px; background: c-line; }
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    ActionButton {
+                                        label: "Quit Netracker";
+                                        bg-color: c-bg;
+                                        bg-hover: c-raised;
+                                        border-clr: c-line;
+                                        text-clr: c-danger;
+                                        clicked => { root.quit-app(); }
+                                    }
+                                    ActionButton {
+                                        label: "Save changes";
+                                        bg-color: c-green;
+                                        bg-hover: c-green;
+                                        border-clr: c-green;
+                                        text-clr: c-on-accent;
+                                        strong: true;
+                                        clicked => {
+                                            root.save-settings(root.draft-theme, root.draft-refresh-ms, root.draft-units);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ===================== TAB 3: ABOUT =====================
+                if active-tab == 3: Flickable {
+                    width: parent.width;
+                    height: parent.height;
+                    viewport-height: about-layout.preferred-height;
+
+                    about-layout := VerticalLayout {
+                        width: parent.width;
+                        padding-left: compact ? 18px : 32px;
+                        padding-right: compact ? 18px : 32px;
+                        padding-top: compact ? 18px : 26px;
+                        padding-bottom: 28px;
+                        spacing: 16px;
+
+                        Text {
+                            text: "About";
+                            color: c-text;
+                            font-size: compact ? 20px : 24px;
+                            font-weight: 600;
+                        }
+
+                        Rectangle {
+                            border-radius: 16px;
+                            background: c-surface;
+                            border-width: 1px;
+                            border-color: c-line;
+
+                            VerticalLayout {
+                                padding: compact ? 20px : 28px;
+                                spacing: 14px;
+
+                                // Centered app identity
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    alignment: center;
+
+                                    Image {
+                                        source: @image-url("../icons/icon.png");
+                                        width: 56px;
+                                        height: 56px;
+                                        x: (parent.width - self.width) / 2;
+                                    }
+
+                                    Text {
+                                        text: "NeTracker";
+                                        color: c-text;
+                                        font-size: 22px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: "Local-only desktop network usage monitor. No telemetry.";
+                                        color: c-muted;
+                                        font-size: 12px;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+
+                                Rectangle { height: 4px; }
+
+                                // App version
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: "App version"; color: c-text; font-size: 13px; vertical-alignment: center; }
+                                    Text { text: version-text; color: c-muted; font-size: 13px; vertical-alignment: center; }
+                                }
+
+                                Rectangle { height: 1px; background: c-line; }
+
+                                // Backend
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: "Monitoring backend"; color: c-text; font-size: 13px; vertical-alignment: center; }
+                                    Text { text: backend-text; color: c-muted; font-size: 13px; vertical-alignment: center; }
+                                }
+
+                                Rectangle { height: 1px; background: c-line; }
+
+                                // Check for updates
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: "Check for updates"; color: c-text; font-size: 13px; vertical-alignment: center; }
+                                    ActionButton {
+                                        label: "Check for updates";
+                                        bg-color: c-bg;
+                                        bg-hover: c-raised;
+                                        border-clr: c-line;
+                                        text-clr: c-text;
+                                        clicked => { root.open-url(root.repo-url + "/releases"); }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: c-line; }
+
+                                // Source code
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        spacing: 2px;
+                                        Text { text: "Source code"; color: c-text; font-size: 13px; }
+                                        Text {
+                                            text: repo-url;
+                                            color: c-muted;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    ActionButton {
+                                        label: "GitHub";
+                                        bg-color: c-bg;
+                                        bg-hover: c-raised;
+                                        border-clr: c-line;
+                                        text-clr: c-text;
+                                        y: (parent.height - self.height) / 2;
+                                        clicked => { root.open-url(root.repo-url); }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: c-line; }
+
+                                // Data folder
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        spacing: 2px;
+                                        Text { text: "Data folder"; color: c-text; font-size: 13px; }
+                                        Text {
+                                            text: data-folder-text;
+                                            color: c-muted;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    ActionButton {
+                                        label: "Open folder";
+                                        bg-color: c-bg;
+                                        bg-hover: c-raised;
+                                        border-clr: c-line;
+                                        text-clr: c-text;
+                                        y: (parent.height - self.height) / 2;
+                                        clicked => { root.open-data-folder(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compact bottom navigation bar (only when width < 680px)
+        if compact: Rectangle { height: 1px; background: c-line; }
+        if compact: Rectangle {
+            height: 62px;
+            background: c-surface;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                alignment: space-around;
+
+                BottomNavItem {
+                    label: "Overview";
+                    icon-kind: 0;
+                    active: active-tab == 0;
+                    active-bg: c-nav-active;
+                    text-active: c-text;
+                    text-muted: c-muted;
+                    clicked => { root.active-tab = 0; }
+                }
+                BottomNavItem {
+                    label: "Apps";
+                    icon-kind: 1;
+                    active: active-tab == 1;
+                    active-bg: c-nav-active;
+                    text-active: c-text;
+                    text-muted: c-muted;
+                    clicked => { root.active-tab = 1; }
+                }
+                BottomNavItem {
                     label: "Settings";
-                    bg-color: c-surface;
-                    bg-hover: c-raised;
-                    border-clr: c-line;
-                    text-clr: c-text;
-                    y: (parent.height - self.height) / 2;
+                    icon-kind: 2;
+                    active: active-tab == 2;
+                    active-bg: c-nav-active;
+                    text-active: c-text;
+                    text-muted: c-muted;
                     clicked => {
                         root.reset-confirm = false;
                         root.settings-error = "";
                         root.open-settings();
-                        root.settings-open = true;
+                        root.active-tab = 2;
                     }
                 }
-            }
-        }
-
-        // Spacing
-        Rectangle { height: 14px; }
-
-        // Error banner
-        if error-text != "": Rectangle {
-            height: 40px;
-            border-radius: 8px;
-            background: dark-mode ? #2A1918 : #FCECEB;
-            border-width: 1px;
-            border-color: c-danger;
-
-            HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                Text {
-                    text: error-text;
-                    color: c-danger;
-                    font-size: 13px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-        }
-
-        if error-text != "": Rectangle { height: 12px; }
-
-        // Overview section
-        HorizontalLayout {
-            alignment: space-between;
-            Text {
-                text: "Today's network usage";
-                color: c-muted;
-                font-size: 12px;
-                font-weight: 500;
-            }
-            Text {
-                text: date-text;
-                color: c-muted;
-                font-size: 12px;
-            }
-        }
-
-        Rectangle { height: 4px; }
-
-        Text {
-            text: total-text;
-            color: c-text;
-            font-size: 48px;
-            font-weight: 600;
-        }
-
-        Rectangle { height: 16px; }
-
-        // 4 Metrics row
-        HorizontalLayout {
-            spacing: 20px;
-
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 4px;
-                Text { text: "Downloaded"; color: c-muted; font-size: 12px; }
-                Text { text: download-text; color: c-green; font-size: 18px; font-weight: 500; }
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 4px;
-                Text { text: "Uploaded"; color: c-muted; font-size: 12px; }
-                Text { text: upload-text; color: c-blue; font-size: 18px; font-weight: 500; }
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 4px;
-                Text { text: "Receiving"; color: c-muted; font-size: 12px; }
-                Text { text: down-speed-text; color: c-green; font-size: 18px; font-weight: 500; }
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 4px;
-                Text { text: "Sending"; color: c-muted; font-size: 12px; }
-                Text { text: up-speed-text; color: c-blue; font-size: 18px; font-weight: 500; }
-            }
-        }
-
-        Rectangle { height: 18px; }
-
-        // Chart container
-        chart-box := Rectangle {
-            height: 156px;
-            border-radius: 10px;
-            background: c-surface;
-            border-width: 1px;
-            border-color: c-line;
-            clip: true;
-
-            Image {
-                source: chart-image;
-                width: parent.width - 12px;
-                height: parent.height - 12px;
-                x: 6px;
-                y: 6px;
-                image-fit: fill;
-            }
-
-            chart-touch := TouchArea {
-                moved => {
-                    if (self.width > 0px) {
-                        root.chart-hover(self.mouse-x / self.width);
-                    }
-                }
-                pointer-event(ev) => {
-                    if (ev.kind == PointerEventKind.move && self.width > 0px) {
-                        root.chart-hover(self.mouse-x / self.width);
-                    }
-                }
-            }
-
-            // Floating hover tooltip
-            Rectangle {
-                visible: chart-tooltip-visible && chart-touch.has-hover;
-                opacity: (chart-tooltip-visible && chart-touch.has-hover) ? 1.0 : 0.0;
-                animate opacity { duration: 120ms; easing: ease-out; }
-                width: 136px;
-                height: 60px;
-                x: min(max(chart-box.width * chart-tooltip-x - self.width / 2, 8px), chart-box.width - self.width - 8px);
-                y: 10px;
-                border-radius: 8px;
-                background: c-raised;
-                border-width: 1px;
-                border-color: c-line;
-
-                VerticalLayout {
-                    padding: 7px;
-                    spacing: 2px;
-                    Text { text: chart-tooltip-time; color: c-muted; font-size: 11px; }
-                    Text { text: chart-tooltip-down; color: c-green; font-size: 11px; }
-                    Text { text: chart-tooltip-up; color: c-blue; font-size: 11px; }
-                }
-            }
-        }
-
-        Rectangle { height: 6px; }
-
-        HorizontalLayout {
-            alignment: space-between;
-            Text { text: "60s ago"; color: c-muted; font-size: 11px; }
-            Text { text: peak-text; color: c-muted; font-size: 11px; }
-            Text { text: "Now"; color: c-muted; font-size: 11px; }
-        }
-
-        Rectangle { height: 18px; }
-
-        // Divider
-        Rectangle { height: 1px; background: c-line; }
-
-        Rectangle { height: 14px; }
-
-        // Applications header + search
-        HorizontalLayout {
-            height: 36px;
-            alignment: space-between;
-
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                Text {
-                    text: "Applications";
-                    color: c-text;
-                    font-size: 17px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-                Rectangle {
-                    height: 22px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 11px;
-                    background: c-surface;
-                    border-width: 1px;
-                    border-color: c-line;
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        Text {
-                            text: app-count;
-                            color: c-muted;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-            }
-
-            // Search box
-            Rectangle {
-                width: search-input.has-focus ? 260px : 215px;
-                animate width { duration: 200ms; easing: ease-out; }
-                height: 34px;
-                border-radius: 8px;
-                background: c-surface;
-                border-width: 1px;
-                border-color: search-input.has-focus ? c-green : c-line;
-                animate border-color { duration: 150ms; easing: ease-out; }
-
-                search-input := TextInput {
-                    x: 11px;
-                    y: 0px;
-                    width: parent.width - 36px;
-                    height: parent.height;
-                    text <=> root.search-text;
-                    color: c-text;
-                    font-size: 13px;
-                    vertical-alignment: center;
-                    single-line: true;
-                    edited => { root.search-changed(self.text); }
-                }
-
-                if root.search-text == "": Text {
-                    x: 11px;
-                    y: 0px;
-                    width: parent.width - 36px;
-                    height: parent.height;
-                    text: "Search applications";
-                    color: c-muted;
-                    font-size: 13px;
-                    vertical-alignment: center;
-                }
-
-                if root.search-text != "": Rectangle {
-                    x: parent.width - 26px;
-                    y: (parent.height - self.height) / 2;
-                    width: 20px;
-                    height: 20px;
-                    border-radius: 10px;
-                    background: clear-touch.has-hover ? c-raised : transparent;
-                    Text {
-                        text: "×";
-                        color: c-muted;
-                        font-size: 14px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    clear-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.search-text = "";
-                            root.search-changed("");
-                        }
-                    }
-                }
-            }
-        }
-
-        Rectangle { height: 8px; }
-
-        // Table header
-        HorizontalLayout {
-            height: 32px;
-            padding-left: 12px;
-            padding-right: 12px;
-
-            TouchArea {
-                horizontal-stretch: 32;
-                mouse-cursor: pointer;
-                clicked => { root.sort-by("name"); }
-                Text {
-                    text: sort-key == "name" ? (sort-asc ? "Application ↑" : "Application ↓") : "Application";
-                    color: sort-key == "name" ? c-text : c-muted;
-                    font-size: 12px;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                    horizontal-alignment: left;
-                }
-            }
-            TouchArea {
-                horizontal-stretch: 17;
-                mouse-cursor: pointer;
-                clicked => { root.sort-by("download"); }
-                Text {
-                    text: sort-key == "download" ? (sort-asc ? "Download ↑" : "Download ↓") : "Download";
-                    color: sort-key == "download" ? c-text : c-muted;
-                    font-size: 12px;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                    horizontal-alignment: right;
-                }
-            }
-            TouchArea {
-                horizontal-stretch: 17;
-                mouse-cursor: pointer;
-                clicked => { root.sort-by("upload"); }
-                Text {
-                    text: sort-key == "upload" ? (sort-asc ? "Upload ↑" : "Upload ↓") : "Upload";
-                    color: sort-key == "upload" ? c-text : c-muted;
-                    font-size: 12px;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                    horizontal-alignment: right;
-                }
-            }
-            TouchArea {
-                horizontal-stretch: 17;
-                mouse-cursor: pointer;
-                clicked => { root.sort-by("speed"); }
-                Text {
-                    text: sort-key == "speed" ? (sort-asc ? "Speed ↑" : "Speed ↓") : "Speed";
-                    color: sort-key == "speed" ? c-text : c-muted;
-                    font-size: 12px;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                    horizontal-alignment: right;
-                }
-            }
-            TouchArea {
-                horizontal-stretch: 17;
-                mouse-cursor: pointer;
-                clicked => { root.sort-by("total"); }
-                Text {
-                    text: sort-key == "total" ? (sort-asc ? "Total ↑" : "Total ↓") : "Total";
-                    color: sort-key == "total" ? c-text : c-muted;
-                    font-size: 12px;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                    horizontal-alignment: right;
-                }
-            }
-        }
-
-        Rectangle { height: 1px; background: c-line; }
-
-        // Scrollable applications list
-        Rectangle {
-            vertical-stretch: 1;
-            clip: true;
-
-            if app-count == 0: Text {
-                text: search-text == "" ? "Waiting for network activity" : "No matching applications";
-                color: c-muted;
-                font-size: 13px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                y: 36px;
-            }
-
-            Flickable {
-                width: parent.width;
-                height: parent.height;
-                viewport-height: rows-layout.preferred-height;
-
-                rows-layout := VerticalLayout {
-                    width: parent.width;
-
-                    for row in apps: Rectangle {
-                        property <bool> is-expanded: root.expanded-app == row.process-name;
-
-                        background: is-expanded ? c-surface : (row-touch.has-hover ? c-hover : transparent);
-                        animate background { duration: 150ms; easing: ease-out; }
-
-                        VerticalLayout {
-                            // Main row
-                            Rectangle {
-                                height: 50px;
-
-                                HorizontalLayout {
-                                    padding-left: 12px;
-                                    padding-right: 12px;
-                                    alignment: stretch;
-
-                                    VerticalLayout {
-                                        horizontal-stretch: 32;
-                                        alignment: center;
-                                        spacing: 6px;
-
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            alignment: start;
-
-                                            Rectangle {
-                                                width: 6px;
-                                                height: 6px;
-                                                y: (parent.height - self.height) / 2;
-                                                border-radius: 3px;
-                                                background: row.active ? c-green : c-muted;
-                                                opacity: row.active ? 1.0 : 0.35;
-                                                animate background { duration: 180ms; }
-                                            }
-
-                                            Text {
-                                                text: row.name;
-                                                color: c-text;
-                                                font-size: 13px;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                            }
-                                        }
-
-                                        // Usage track & animated bar
-                                        Rectangle {
-                                            height: 2px;
-                                            background: c-line;
-                                            border-radius: 1px;
-                                            clip: true;
-
-                                            Rectangle {
-                                                x: 0px;
-                                                y: 0px;
-                                                height: parent.height;
-                                                width: parent.width * min(max(row.usage-ratio, 0.0), 1.0);
-                                                background: c-green;
-                                                opacity: 0.8;
-                                                border-radius: 1px;
-                                                animate width { duration: 300ms; easing: ease-out; }
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        horizontal-stretch: 17;
-                                        text: row.download;
-                                        color: c-text;
-                                        font-size: 13px;
-                                        vertical-alignment: center;
-                                        horizontal-alignment: right;
-                                    }
-                                    Text {
-                                        horizontal-stretch: 17;
-                                        text: row.upload;
-                                        color: c-text;
-                                        font-size: 13px;
-                                        vertical-alignment: center;
-                                        horizontal-alignment: right;
-                                    }
-                                    Text {
-                                        horizontal-stretch: 17;
-                                        text: row.speed;
-                                        color: row.active ? c-green : c-muted;
-                                        font-size: 13px;
-                                        vertical-alignment: center;
-                                        horizontal-alignment: right;
-                                    }
-                                    Text {
-                                        horizontal-stretch: 17;
-                                        text: row.total;
-                                        color: c-text;
-                                        font-size: 13px;
-                                        vertical-alignment: center;
-                                        horizontal-alignment: right;
-                                    }
-                                }
-
-                                row-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => {
-                                        if (root.expanded-app == row.process-name) {
-                                            root.expanded-app = "";
-                                        } else {
-                                            root.expanded-app = row.process-name;
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Expandable details drawer
-                            Rectangle {
-                                height: is-expanded ? 52px : 0px;
-                                opacity: is-expanded ? 1.0 : 0.0;
-                                clip: true;
-                                animate height { duration: 220ms; easing: ease-out; }
-                                animate opacity { duration: 180ms; easing: ease-out; }
-
-                                HorizontalLayout {
-                                    padding-left: 26px;
-                                    padding-right: 12px;
-                                    padding-bottom: 10px;
-                                    spacing: 18px;
-
-                                    VerticalLayout {
-                                        horizontal-stretch: 3;
-                                        spacing: 4px;
-                                        alignment: center;
-                                        Text {
-                                            text: "Download " + Math.round(row.down-pct * 100) + "% · Upload " + Math.round(row.up-pct * 100) + "%";
-                                            color: c-muted;
-                                            font-size: 11px;
-                                        }
-                                        Rectangle {
-                                            height: 5px;
-                                            border-radius: 3px;
-                                            background: c-blue;
-                                            clip: true;
-
-                                            Rectangle {
-                                                x: 0px;
-                                                y: 0px;
-                                                height: parent.height;
-                                                width: parent.width * min(max(row.down-pct, 0.0), 1.0);
-                                                background: c-green;
-                                                animate width { duration: 260ms; easing: ease-out; }
-                                            }
-                                        }
-                                    }
-
-                                    VerticalLayout {
-                                        horizontal-stretch: 2;
-                                        spacing: 3px;
-                                        alignment: center;
-                                        Text { text: "Current rate"; color: c-muted; font-size: 11px; }
-                                        Text {
-                                            text: "↓ " + row.down-speed + "  ↑ " + row.up-speed;
-                                            color: c-text;
-                                            font-size: 12px;
-                                        }
-                                    }
-
-                                    VerticalLayout {
-                                        horizontal-stretch: 2;
-                                        spacing: 3px;
-                                        alignment: center;
-                                        Text { text: "Process"; color: c-muted; font-size: 11px; }
-                                        Text {
-                                            text: row.process-name;
-                                            color: c-text;
-                                            font-size: 12px;
-                                            overflow: elide;
-                                        }
-                                    }
-                                }
-                            }
-
-                            Rectangle { height: 1px; background: c-line; }
-                        }
-                    }
-                }
-            }
-        }
-
-        Rectangle { height: 10px; }
-
-        // Footer
-        HorizontalLayout {
-            height: 24px;
-            alignment: space-between;
-
-            Text {
-                text: since-text;
-                color: c-muted;
-                font-size: 11px;
-                vertical-alignment: center;
-            }
-
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-
-                Text {
-                    text: "Local only";
-                    color: c-muted;
-                    font-size: 11px;
-                    vertical-alignment: center;
-                }
-
-                Rectangle {
-                    height: 20px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 10px;
-                    background: c-surface;
-                    border-width: 1px;
-                    border-color: c-line;
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        Text {
-                            text: version-text;
-                            color: c-muted;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Settings modal overlay
-    Rectangle {
-        width: parent.width;
-        height: parent.height;
-        opacity: root.settings-open ? 1.0 : 0.0;
-        visible: self.opacity > 0.01;
-        animate opacity { duration: 180ms; easing: ease-out; }
-        background: #00000080;
-
-        TouchArea {
-            clicked => { root.settings-open = false; }
-        }
-
-        Rectangle {
-            width: 440px;
-            height: modal-content.preferred-height;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2 + (root.settings-open ? 0px : 12px);
-            animate y { duration: 200ms; easing: ease-out; }
-            border-radius: 14px;
-            background: c-bg;
-            border-width: 1px;
-            border-color: c-line;
-
-            // Block backdrop click-through
-            TouchArea {}
-
-            modal-content := VerticalLayout {
-                padding: 24px;
-                spacing: 12px;
-
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text {
-                        text: "Settings";
-                        color: c-text;
-                        font-size: 20px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                    ActionButton {
-                        label: "×";
-                        bg-color: transparent;
-                        bg-hover: c-surface;
-                        border-clr: transparent;
-                        text-clr: c-muted;
-                        clicked => { root.settings-open = false; }
-                    }
-                }
-
-                Rectangle { height: 1px; background: c-line; }
-
-                // Appearance
-                Text { text: "Appearance"; color: c-muted; font-size: 12px; font-weight: 600; }
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text { text: "Theme"; color: c-text; font-size: 13px; vertical-alignment: center; }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        SegmentOption {
-                            label: "System";
-                            selected: draft-theme == "system";
-                            surface-clr: c-surface; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                            clicked => { root.draft-theme = "system"; }
-                        }
-                        SegmentOption {
-                            label: "Dark";
-                            selected: draft-theme == "dark";
-                            surface-clr: c-surface; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                            clicked => { root.draft-theme = "dark"; }
-                        }
-                        SegmentOption {
-                            label: "Light";
-                            selected: draft-theme == "light";
-                            surface-clr: c-surface; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                            clicked => { root.draft-theme = "light"; }
-                        }
-                    }
-                }
-
-                Rectangle { height: 1px; background: c-line; }
-
-                // Monitoring
-                Text { text: "Monitoring"; color: c-muted; font-size: 12px; font-weight: 600; }
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text { text: "Interface refresh"; color: c-text; font-size: 13px; vertical-alignment: center; }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        SegmentOption {
-                            label: "0.5s";
-                            selected: draft-refresh-ms == 500;
-                            surface-clr: c-surface; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                            clicked => { root.draft-refresh-ms = 500; }
-                        }
-                        SegmentOption {
-                            label: "1s";
-                            selected: draft-refresh-ms == 1000;
-                            surface-clr: c-surface; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                            clicked => { root.draft-refresh-ms = 1000; }
-                        }
-                        SegmentOption {
-                            label: "2s";
-                            selected: draft-refresh-ms == 2000;
-                            surface-clr: c-surface; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                            clicked => { root.draft-refresh-ms = 2000; }
-                        }
-                        SegmentOption {
-                            label: "5s";
-                            selected: draft-refresh-ms == 5000;
-                            surface-clr: c-surface; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                            clicked => { root.draft-refresh-ms = 5000; }
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text { text: "Speed units"; color: c-text; font-size: 13px; vertical-alignment: center; }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        SegmentOption {
-                            label: "Bytes/s";
-                            selected: draft-units == "bytes";
-                            surface-clr: c-surface; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                            clicked => { root.draft-units = "bytes"; }
-                        }
-                        SegmentOption {
-                            label: "Bits/s";
-                            selected: draft-units == "bits";
-                            surface-clr: c-surface; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                            clicked => { root.draft-units = "bits"; }
-                        }
-                    }
-                }
-
-                Rectangle { height: 1px; background: c-line; }
-
-                // Data
-                Text { text: "Data"; color: c-muted; font-size: 12px; font-weight: 600; }
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text { text: "Reset today's usage"; color: c-text; font-size: 13px; vertical-alignment: center; }
-                    ActionButton {
-                        label: reset-confirm ? "Confirm reset" : "Reset";
-                        bg-color: reset-confirm ? (dark-mode ? #2A1918 : #FCECEB) : c-surface;
-                        bg-hover: c-raised;
-                        border-clr: reset-confirm ? c-danger : c-line;
-                        text-clr: c-danger;
-                        clicked => {
-                            if (root.reset-confirm) {
-                                root.reset-confirm = false;
-                                root.reset-usage();
-                            } else {
-                                root.reset-confirm = true;
-                            }
-                        }
-                    }
-                }
-
-                if settings-error != "": Text {
-                    text: settings-error;
-                    color: c-danger;
-                    font-size: 12px;
-                }
-
-                Rectangle { height: 1px; background: c-line; }
-
-                HorizontalLayout {
-                    alignment: space-between;
-                    ActionButton {
-                        label: "Quit Netracker";
-                        bg-color: c-surface;
-                        bg-hover: c-raised;
-                        border-clr: c-line;
-                        text-clr: c-danger;
-                        clicked => { root.quit-app(); }
-                    }
-                    ActionButton {
-                        label: "Save changes";
-                        bg-color: c-green;
-                        bg-hover: c-green;
-                        border-clr: c-green;
-                        text-clr: c-on-accent;
-                        strong: true;
-                        clicked => {
-                            root.save-settings(root.draft-theme, root.draft-refresh-ms, root.draft-units);
-                        }
-                    }
+                BottomNavItem {
+                    label: "About";
+                    icon-kind: 3;
+                    active: active-tab == 3;
+                    active-bg: c-nav-active;
+                    text-active: c-text;
+                    text-muted: c-muted;
+                    clicked => { root.active-tab = 3; }
                 }
             }
         }
@@ -1035,7 +1620,7 @@ export component AppWindow inherits Window {
         width: toast-label.preferred-width + 32px;
         height: 34px;
         x: (parent.width - self.width) / 2;
-        y: parent.height - (toast-visible ? 56px : 44px);
+        y: parent.height - (compact ? 112px : 52px) + (toast-visible ? 0px : 10px);
         opacity: toast-visible ? 1.0 : 0.0;
         visible: self.opacity > 0.01;
         animate opacity { duration: 180ms; easing: ease-out; }
