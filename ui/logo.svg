@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="512"
+     height="512"
+     viewBox="0 0 512 512"
+     fill="none">
+
+    <title>Netracker — Flux</title>
+
+    <rect
+        width="512"
+        height="512"
+        rx="108"
+        fill="#0D1114"
+    />
+
+    <path
+        d="M112 176L176 112V336L112 400Z"
+        fill="#63F5BC"
+    />
+
+    <path
+        d="M336 176L400 112V336L336 400Z"
+        fill="#63F5BC"
+    />
+
+    <path
+        d="M176 112L336 272V400L176 240Z"
+        fill="#289B79"
+    />
+
+    <path
+        d="M226 162L250 186V314L226 290Z"
+        fill="#0D1114"
+    />
+
+</svg>

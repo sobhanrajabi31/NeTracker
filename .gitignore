@@ -1,0 +1,16 @@
+/target
+/dist
+/package
+/gen
+
+*.pdb
+*.log
+*.tmp
+
+.DS_Store
+Thumbs.db
+
+.idea/
+.vscode/
+
+__pycache__/
