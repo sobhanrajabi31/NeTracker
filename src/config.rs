@@ -12,6 +12,7 @@ pub struct Config {
     pub window_width: Option<u32>,
     pub window_height: Option<u32>,
     pub window_maximized: bool,
+    pub focus_apps: Vec<String>,
 }
 
 impl Default for Config {
@@ -26,6 +27,7 @@ impl Default for Config {
             window_width: None,
             window_height: None,
             window_maximized: false,
+            focus_apps: Vec::new(),
         }
     }
 }

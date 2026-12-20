@@ -7,6 +7,7 @@ mod autostart;
 mod chart;
 mod config;
 mod engine;
+mod focus;
 mod platform;
 mod storage;
 mod tray;
@@ -39,6 +40,7 @@ struct UiState {
     last_titlebar_click: Option<Instant>,
     tray_available: bool,
     tray: Option<tray::TrayController>,
+    focus: focus::FocusController,
     refresh_timer: Timer,
     tray_timer: Timer,
     toast_timer: Timer,
@@ -331,6 +333,32 @@ fn start_refresh_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
     );
 }
 
+fn sync_focus_props(ui: &AppWindow, state: &UiState) {
+    let total = state.config.focus_apps.len();
+    let items: Vec<FocusAppItem> = state
+        .config
+        .focus_apps
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            let name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(path.as_str())
+                .to_string();
+            FocusAppItem {
+                name: name.into(),
+                path: path.clone().into(),
+                rank: (i + 1) as i32,
+                priority_label: focus::priority_label(i, total).into(),
+            }
+        })
+        .collect();
+    ui.set_is_windows(focus::is_supported());
+    ui.set_focus_enabled(state.focus.is_active());
+    ui.set_focus_apps(ModelRc::new(VecModel::from(items)));
+}
+
 fn sync_settings_props(ui: &AppWindow, state: &UiState) {
     ui.set_current_theme(state.config.theme.clone().into());
     ui.set_current_refresh_ms(state.config.refresh_ms as i32);
@@ -441,12 +469,14 @@ fn main() -> Result<(), slint::PlatformError> {
         last_titlebar_click: None,
         tray_available,
         tray: tray_controller,
+        focus: focus::FocusController::new(),
         refresh_timer: Timer::default(),
         tray_timer: Timer::default(),
         toast_timer: Timer::default(),
     }));
 
     sync_settings_props(&ui, &state.borrow());
+    sync_focus_props(&ui, &state.borrow());
     update_ui(&ui, &mut state.borrow_mut());
     start_refresh_timer(&ui, &state);
     if tray_available {
@@ -826,6 +856,133 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Focus Mode: master toggle
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_toggle_focus(move |enabled| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                if enabled {
+                    let apps = s.config.focus_apps.clone();
+                    match s.focus.enable(&apps) {
+                        Ok(()) => {
+                            ui.set_focus_error("".into());
+                            show_toast(&ui, &mut s, "Focus Mode enabled");
+                        }
+                        Err(err) => {
+                            ui.set_focus_error(err.into());
+                        }
+                    }
+                } else {
+                    s.focus.disable();
+                    ui.set_focus_error("".into());
+                    show_toast(&ui, &mut s, "Focus Mode disabled");
+                }
+                sync_focus_props(&ui, &s);
+            }
+        });
+    }
+
+    // Focus Mode: add .exe
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_add_exe(move || {
+            if let Some(path) = focus::FocusController::pick_exe() {
+                if let Some(ui) = weak.upgrade() {
+                    let mut s = st.borrow_mut();
+                    let lower = path.to_lowercase();
+                    if !s.config.focus_apps.iter().any(|p| p.to_lowercase() == lower) {
+                        s.config.focus_apps.push(path);
+                        let _ = storage::save("config.json", &s.config);
+                        if s.focus.is_active() {
+                            let apps = s.config.focus_apps.clone();
+                            if let Err(err) = s.focus.enable(&apps) {
+                                ui.set_focus_error(err.into());
+                            }
+                        }
+                    }
+                    sync_focus_props(&ui, &s);
+                }
+            }
+        });
+    }
+
+    // Focus Mode: remove item
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_remove(move |idx| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                let i = idx as usize;
+                if i < s.config.focus_apps.len() {
+                    s.config.focus_apps.remove(i);
+                    let _ = storage::save("config.json", &s.config);
+                    if s.focus.is_active() {
+                        if s.config.focus_apps.is_empty() {
+                            s.focus.disable();
+                            show_toast(&ui, &mut s, "Focus Mode disabled");
+                        } else {
+                            let apps = s.config.focus_apps.clone();
+                            if let Err(err) = s.focus.enable(&apps) {
+                                ui.set_focus_error(err.into());
+                            }
+                        }
+                    }
+                }
+                sync_focus_props(&ui, &s);
+            }
+        });
+    }
+
+    // Focus Mode: move priority up
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_move_up(move |idx| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                let i = idx as usize;
+                if i > 0 && i < s.config.focus_apps.len() {
+                    s.config.focus_apps.swap(i, i - 1);
+                    let _ = storage::save("config.json", &s.config);
+                    if s.focus.is_active() {
+                        let apps = s.config.focus_apps.clone();
+                        if let Err(err) = s.focus.enable(&apps) {
+                            ui.set_focus_error(err.into());
+                        }
+                    }
+                }
+                sync_focus_props(&ui, &s);
+            }
+        });
+    }
+
+    // Focus Mode: move priority down
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_move_down(move |idx| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                let i = idx as usize;
+                if i + 1 < s.config.focus_apps.len() {
+                    s.config.focus_apps.swap(i, i + 1);
+                    let _ = storage::save("config.json", &s.config);
+                    if s.focus.is_active() {
+                        let apps = s.config.focus_apps.clone();
+                        if let Err(err) = s.focus.enable(&apps) {
+                            ui.set_focus_error(err.into());
+                        }
+                    }
+                }
+                sync_focus_props(&ui, &s);
+            }
+        });
+    }
+
     // Open data folder
     {
         ui.on_open_data_folder(|| {
@@ -839,6 +996,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.show()?;
     }
     slint::run_event_loop_until_quit()?;
+    state.borrow_mut().focus.disable();
     state.borrow_mut().engine.stop();
     Ok(())
 }
