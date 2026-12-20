@@ -8,6 +8,7 @@ on:
       - main
       - master
       - 'feat/**'
+      - 'fix/**'
       - 'hotfix/**'
       - 'stage/**'
 
@@ -35,7 +36,6 @@ jobs:
       tag: ${{ steps.read.outputs.tag }}
       prerelease: ${{ steps.read.outputs.prerelease }}
       title: ${{ steps.read.outputs.title }}
-      cleanup_test_tag: ${{ steps.read.outputs.cleanup_test_tag }}
 
     steps:
       - name: Checkout
@@ -73,19 +73,16 @@ jobs:
             TAG="v${VERSION}"
             PRERELEASE="false"
             TITLE="NeTracker v${VERSION}"
-            CLEANUP_TEST_TAG="v${VERSION}-test"
           else
             TAG="v${VERSION}-test"
             PRERELEASE="true"
             TITLE="NeTracker v${VERSION} (Test Pre-Release — ${BRANCH})"
-            CLEANUP_TEST_TAG=""
           fi
 
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
-          echo "cleanup_test_tag=${CLEANUP_TEST_TAG}" >> "$GITHUB_OUTPUT"
           echo "Detected Branch=${BRANCH} Version=${VERSION} Tag=${TAG} PreRelease=${PRERELEASE}"
 
   build:
@@ -329,7 +326,7 @@ jobs:
     name: Tag & GitHub Release
     needs: [version, build, source]
     runs-on: ubuntu-latest
-    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/stage/'))) || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/fix/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/stage/'))) || github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout
@@ -391,7 +388,6 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
           TITLE: ${{ needs.version.outputs.title }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
-          CLEANUP_TEST_TAG: ${{ needs.version.outputs.cleanup_test_tag }}
         run: |
           set -euo pipefail
 
@@ -417,11 +413,6 @@ jobs:
               $FLAGS
           fi
 
-          if [ -n "$CLEANUP_TEST_TAG" ] && gh release view "$CLEANUP_TEST_TAG" >/dev/null 2>&1; then
-            echo "Promoting complete — removing temporary pre-release $CLEANUP_TEST_TAG..."
-            gh release delete "$CLEANUP_TEST_TAG" --yes --cleanup-tag || true
-          fi
-
       - name: Sync README latest official release version
         if: needs.version.outputs.prerelease == 'false'
         shell: bash
@@ -444,8 +435,14 @@ jobs:
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
 
+  cleanup:
+    name: Cleanup old workflow runs
+    needs: [version, build, source, release]
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+
+    steps:
       - name: Cleanup old workflow runs & artifacts
-        if: success()
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
