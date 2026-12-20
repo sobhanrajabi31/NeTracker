@@ -8,23 +8,24 @@ A lightweight, privacy-first, real-time network usage monitor for Windows, macOS
 
 ## Overview
 
-NeTracker tracks per-application download and upload traffic locally with zero cloud sync, analytics, or persistent daemons. Built with Rust and Tauri v2, it runs a background monitoring thread only while the app is open.
+NeTracker tracks per-application download and upload traffic locally with zero cloud sync, analytics, or persistent daemons. Built in pure Rust with native Slint `1.9` UI (no WebView2/WebKitGTK), it runs a background monitoring thread only while the app is open.
 
 ## Features
 
-- Live per-application download/upload counters and bandwidth chart
-- Daily usage statistics stored locally
-- Dark and light themes with system tray integration
-- Optional launch at sign-in
+- Live per-application download/upload counters and smooth HiDPI 60s bandwidth chart with hover tooltip
+- Responsive 4-tab layout (`Overview`, `Applications`, `Settings`, `About`): sidebar on wide screens, bottom bar when narrow
+- Expandable per-application breakdown rows (down/up share, live rates, process name)
+- Daily usage statistics stored locally with screen-aware default sizing and persisted window state
+- Dark and light themes with vector branding
 - Independent monitoring thread; stops completely on exit
-- No persistent service, cloud sync, or telemetry
+- No WebView2/WebKitGTK, persistent service, cloud sync, or telemetry
 
 ## Platform Support
 
 | Platform | Backend | Requirements & Notes |
 | --- | --- | --- |
-| Windows 10/11 x64 | ETW (`native/windows.cpp`) | Edge WebView2 Runtime. Run as administrator if ETW access is denied. Auto-start does not elevate privileges. |
-| Linux x64 | NetHogs (`nethogs`) | Install `nethogs` and WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev` for builds). Requires packet-capture permissions. Tray support depends on desktop environment. |
+| Windows 10/11 x64 | ETW (`native/windows.cpp`) | No WebView2 required. Uses synchronous `winit-software` rendering for tear-free resizing. Run as administrator if ETW access is denied. |
+| Linux x64 | NetHogs (`nethogs`) | Install `nethogs` and X11/Wayland/OpenGL runtime libs (`libfontconfig1-dev`, `libxkbcommon-dev`, etc. for builds). Requires packet-capture permissions. |
 | macOS ARM64 & Intel | `nettop` (built-in) | Ad-hoc signed, not notarized. |
 
 ## Releases & Versioning
@@ -40,7 +41,7 @@ On every push to `main`/`master` (or manual dispatch), `.github/workflows/build.
 
 ## Build from Source
 
-Requires Rust stable and platform Tauri prerequisites.
+Requires Rust stable and platform Slint/fontconfig/windowing prerequisites.
 
 ```bash
 # Ubuntu runtime dependency
