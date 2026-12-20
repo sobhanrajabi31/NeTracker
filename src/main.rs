@@ -50,8 +50,11 @@ fn backend_name() -> &'static str {
 fn open_path_or_url(target: &str) {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let _ = Command::new("cmd")
             .args(["/C", "start", "", target])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
     #[cfg(target_os = "macos")]
@@ -117,7 +120,10 @@ fn update_chart_and_tooltip(ui: &AppWindow, state: &UiState) {
     let history = normalize_history(&state.snapshot);
     let bits = state.config.speed_unit == "bits";
 
-    let img = chart::render(&history, state.dark_mode, state.hover_idx);
+    let scale = ui.window().scale_factor().clamp(1.0, 2.0);
+    let w = (ui.get_chart_pixel_w().max(320) as f32 * scale).round() as u32;
+    let h = (ui.get_chart_pixel_h().max(100) as f32 * scale).round() as u32;
+    let img = chart::render(&history, state.dark_mode, state.hover_idx, w, h, scale);
     ui.set_chart_image(img);
 
     if let Some(hi) = state.hover_idx.filter(|&i| i < 60) {
@@ -466,6 +472,18 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.hover_idx = Some(idx);
                     update_chart_and_tooltip(&ui, &s);
                 }
+            }
+        });
+    }
+
+    // Chart resized
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_chart_resized(move || {
+            if let Some(ui) = weak.upgrade() {
+                let s = st.borrow();
+                update_chart_and_tooltip(&ui, &s);
             }
         });
     }

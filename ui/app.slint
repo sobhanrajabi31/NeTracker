@@ -13,6 +13,45 @@ export struct AppRow {
     up-speed: string,
 }
 
+component BrandLogo inherits Rectangle {
+    border-radius: self.width * 0.21;
+    background: #0D1114;
+    clip: true;
+
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 512;
+        viewbox-height: 512;
+        fill: #63F5BC;
+        commands: "M112 176L176 112V336L112 400Z";
+    }
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 512;
+        viewbox-height: 512;
+        fill: #63F5BC;
+        commands: "M336 176L400 112V336L336 400Z";
+    }
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 512;
+        viewbox-height: 512;
+        fill: #289B79;
+        commands: "M176 112L336 272V400L176 240Z";
+    }
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 512;
+        viewbox-height: 512;
+        fill: #0D1114;
+        commands: "M226 162L250 186V314L226 290Z";
+    }
+}
+
 component ActionButton inherits Rectangle {
     in property <string> label;
     in property <color> bg-color;
@@ -266,6 +305,10 @@ export component AppWindow inherits Window {
     property <bool> compact: root.width < 680px;
     property <bool> narrow-table: (compact ? root.width : root.width - 216px) < 560px;
 
+    out property <int> chart-pixel-w: max(320, round((compact ? (root.width - 48px) : (root.width - 293px)) / 1px));
+    out property <int> chart-pixel-h: compact ? 128 : 173;
+    changed chart-pixel-w => { root.chart-resized(); }
+
     in-out property <int> active-tab: 0; // 0=Overview, 1=Applications, 2=Settings, 3=About
     in-out property <bool> dark-mode: true;
     in-out property <bool> running: false;
@@ -313,6 +356,7 @@ export component AppWindow inherits Window {
     callback reset-usage();
     callback quit-app();
     callback chart-hover(float);
+    callback chart-resized();
     callback open-url(string);
     callback open-data-folder();
 
@@ -348,8 +392,7 @@ export component AppWindow inherits Window {
                     spacing: 9px;
                     alignment: start;
 
-                    Image {
-                        source: @image-url("../icons/icon.png");
+                    BrandLogo {
                         width: 26px;
                         height: 26px;
                         y: (parent.height - self.height) / 2;
@@ -410,8 +453,7 @@ export component AppWindow inherits Window {
                         spacing: 10px;
                         alignment: start;
 
-                        Image {
-                            source: @image-url("../icons/icon.png");
+                        BrandLogo {
                             width: 28px;
                             height: 28px;
                             y: (parent.height - self.height) / 2;
@@ -1438,8 +1480,7 @@ export component AppWindow inherits Window {
                                     spacing: 6px;
                                     alignment: center;
 
-                                    Image {
-                                        source: @image-url("../icons/icon.png");
+                                    BrandLogo {
                                         width: 56px;
                                         height: 56px;
                                         x: (parent.width - self.width) / 2;
