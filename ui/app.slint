@@ -378,6 +378,10 @@ export component AppWindow inherits Window {
     animate background { duration: 180ms; easing: ease-out; }
 
     VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
         // Compact top bar (only when width < 680px)
         if compact: Rectangle {
             height: 52px;
@@ -984,7 +988,7 @@ export component AppWindow inherits Window {
 
                         HorizontalLayout {
                             padding-left: 12px;
-                            padding-right: 12px;
+                            padding-right: 24px;
                             spacing: 8px;
 
                             TouchArea {
@@ -1080,11 +1084,11 @@ export component AppWindow inherits Window {
                         apps-flick := Flickable {
                             width: parent.width;
                             height: parent.height;
-                            viewport-height: rows-layout.preferred-height;
+                            content-height: rows-layout.preferred-height;
 
                             rows-layout := VerticalLayout {
                                 width: parent.width;
-                                padding-right: apps-flick.viewport-height > apps-flick.height ? 12px : 0px;
+                                padding-right: 12px;
 
                                 for row in apps: Rectangle {
                                     property <bool> is-expanded: root.expanded-app == row.process-name;
@@ -1270,20 +1274,20 @@ export component AppWindow inherits Window {
                         }
 
                         // Custom sleek vertical scrollbar
-                        if apps-flick.viewport-height > apps-flick.height: Rectangle {
+                        if apps-flick.content-height > apps-flick.height: Rectangle {
                             x: parent.width - 10px;
                             y: 4px;
                             width: 10px;
                             height: parent.height - 8px;
                             background: transparent;
 
-                            property <length> max-scroll: max(1px, apps-flick.viewport-height - apps-flick.height);
-                            property <length> thumb-h: max(28px, self.height * (apps-flick.height / max(apps-flick.viewport-height, 1px)));
+                            property <length> max-scroll: max(1px, apps-flick.content-height - apps-flick.height);
+                            property <length> thumb-h: max(28px, self.height * (apps-flick.height / max(apps-flick.content-height, 1px)));
                             property <length> track-range: max(1px, self.height - thumb-h);
 
                             Rectangle {
                                 x: (parent.width - self.width) / 2;
-                                y: min(max((-apps-flick.viewport-y / parent.max-scroll) * parent.track-range, 0px), parent.track-range);
+                                y: min(max((-apps-flick.content-y / parent.max-scroll) * parent.track-range, 0px), parent.track-range);
                                 width: (sb-touch.has-hover || sb-touch.pressed) ? 6px : 4px;
                                 height: parent.thumb-h;
                                 border-radius: self.width / 2;
@@ -1295,10 +1299,10 @@ export component AppWindow inherits Window {
                             sb-touch := TouchArea {
                                 mouse-cursor: pointer;
                                 moved => {
-                                    apps-flick.viewport-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
+                                    apps-flick.content-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
                                 }
                                 clicked => {
-                                    apps-flick.viewport-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
+                                    apps-flick.content-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
                                 }
                             }
                         }
@@ -1309,7 +1313,7 @@ export component AppWindow inherits Window {
                 if active-tab == 2: Flickable {
                     width: parent.width;
                     height: parent.height;
-                    viewport-height: settings-layout.preferred-height;
+                    content-height: settings-layout.preferred-height;
 
                     settings-layout := VerticalLayout {
                         width: parent.width;
@@ -1483,7 +1487,7 @@ export component AppWindow inherits Window {
                 if active-tab == 3: Flickable {
                     width: parent.width;
                     height: parent.height;
-                    viewport-height: about-layout.preferred-height;
+                    content-height: about-layout.preferred-height;
 
                     about-layout := VerticalLayout {
                         width: parent.width;
