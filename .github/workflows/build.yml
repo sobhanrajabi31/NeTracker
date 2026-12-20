@@ -11,7 +11,7 @@ on:
   pull_request:
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,8 +19,47 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
+  version:
+    name: Verify version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      tag: ${{ steps.read.outputs.tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract and verify version
+        id: read
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION=$(grep -E '^version\s*=\s*"' Cargo.toml | head -n1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "Failed to read version from Cargo.toml" >&2
+            exit 1
+          fi
+
+          TAURI_VERSION=$(jq -r '.version' tauri.conf.json)
+          if [ "$TAURI_VERSION" != "$VERSION" ]; then
+            echo "Version mismatch: Cargo.toml=$VERSION, tauri.conf.json=$TAURI_VERSION" >&2
+            exit 1
+          fi
+
+          if ! grep -q "v${VERSION}" ui/index.html; then
+            echo "Version mismatch: ui/index.html does not contain v${VERSION}" >&2
+            exit 1
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Verified version: v${VERSION}"
+
   build:
     name: ${{ matrix.name }}
+    needs: version
 
     runs-on: ${{ matrix.runner }}
 
@@ -117,16 +156,16 @@ jobs:
 
           Copy-Item `
             "target/${{ matrix.target }}/release/netracker.exe" `
-            "dist/Netracker.exe"
+            "dist/Netracker-Windows-x64.exe"
 
           Copy-Item README.md dist/
           Copy-Item LICENSE dist/
 
           $hash = Get-FileHash `
-            "dist/Netracker.exe" `
+            "dist/Netracker-Windows-x64.exe" `
             -Algorithm SHA256
 
-          "$($hash.Hash)  Netracker.exe" |
+          "$($hash.Hash)  Netracker-Windows-x64.exe" |
             Set-Content "dist/SHA256.txt"
 
       - name: Package Linux
@@ -159,6 +198,8 @@ jobs:
       - name: Package macOS
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          APP_VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -e
 
@@ -178,7 +219,7 @@ jobs:
 
           chmod +x "$APP/Contents/MacOS/Netracker"
 
-          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC
             "-//Apple//DTD PLIST 1.0//EN"
@@ -196,9 +237,9 @@ jobs:
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleVersion</key>
-            <string>3</string>
+            <string>${APP_VERSION}</string>
             <key>CFBundleShortVersionString</key>
-            <string>0.3.0</string>
+            <string>${APP_VERSION}</string>
             <key>CFBundleIconFile</key>
             <string>icon.icns</string>
             <key>NSHighResolutionCapable</key>
@@ -231,6 +272,7 @@ jobs:
 
   source:
     name: Source archive
+    needs: version
 
     runs-on: ubuntu-latest
 
@@ -242,7 +284,7 @@ jobs:
         run: |
           git archive \
             --format=zip \
-            --prefix=Netracker/ \
+            --prefix="Netracker-${{ needs.version.outputs.version }}/" \
             --output=Netracker-Source.zip \
             HEAD
 
@@ -252,3 +294,93 @@ jobs:
           name: Netracker-Source
           path: Netracker-Source.zip
           retention-days: 30
+
+  release:
+    name: Tag & GitHub Release
+    needs: [version, build, source]
+    runs-on: ubuntu-latest
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check existing tag
+        id: tag_check
+        shell: bash
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Tag ${TAG} already exists; skipping release."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download build artifacts
+        if: steps.tag_check.outputs.exists != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Prepare release assets and notes
+        if: steps.tag_check.outputs.exists != 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p release-assets
+          cp artifacts/Netracker-Windows-x64/Netracker-Windows-x64.exe release-assets/
+          cp artifacts/Netracker-Linux-x64/Netracker-Linux-x64.tar.gz release-assets/
+          cp artifacts/Netracker-macOS-ARM64/Netracker-macOS-ARM64.zip release-assets/
+          cp artifacts/Netracker-macOS-Intel/Netracker-macOS-Intel.zip release-assets/
+          cp artifacts/Netracker-Source/Netracker-Source.zip release-assets/
+
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
+          NOTES=""
+          if [ -f CHANGELOG.md ]; then
+            NOTES=$(awk -v ver="$VERSION" '
+              index($0, "## [" ver "]") == 1 { flag=1; next }
+              flag && /^## \[/ { exit }
+              flag { print }
+            ' CHANGELOG.md | sed '/./,$!d')
+          fi
+
+          if [ -z "$NOTES" ]; then
+            NOTES=$(git log -n 10 --pretty=format:"- %s (%h)")
+          fi
+
+          {
+            echo "\`${TAG}\` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive"
+            echo ""
+            echo "$NOTES"
+          } > release_notes.md
+
+      - name: Create and push git tag
+        if: steps.tag_check.outputs.exists != 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "NeTracker $TAG"
+          git push origin "$TAG"
+
+      - name: Publish GitHub Release
+        if: steps.tag_check.outputs.exists != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" release-assets/* \
+            --title "NeTracker $TAG" \
+            --notes-file release_notes.md

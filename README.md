@@ -1,110 +1,65 @@
-# Netracker
+# NeTracker
 
-See where your data goes.
+**See where your data goes.**
 
-A privacy-focused desktop network usage monitor built
-with Rust and Tauri.
+A lightweight, privacy-first, real-time network usage monitor for Windows, macOS and Linux.
+
+`Rust` · `Cross-platform` · `Open Source` · `No Telemetry` · `No Background Services`
+
+## Overview
+
+NeTracker tracks per-application download and upload traffic locally with zero cloud sync, analytics, or persistent daemons. Built with Rust and Tauri v2, it runs a background monitoring thread only while the app is open.
 
 ## Features
 
-- Live per-application network usage
-- Download and upload counters
-- Daily statistics
-- Live bandwidth chart
-- Dark and light appearances
-- System tray
+- Live per-application download/upload counters and bandwidth chart
+- Daily usage statistics stored locally
+- Dark and light themes with system tray integration
 - Optional launch at sign-in
-- Local data storage
-- Independent background monitoring thread
-- No persistent service
-- No cloud synchronization
-- No analytics
+- Independent monitoring thread; stops completely on exit
+- No persistent service, cloud sync, or telemetry
 
-## Platforms
+## Platform Support
 
-### Windows
+| Platform | Backend | Requirements & Notes |
+| --- | --- | --- |
+| Windows 10/11 x64 | ETW (`native/windows.cpp`) | Edge WebView2 Runtime. Run as administrator if ETW access is denied. Auto-start does not elevate privileges. |
+| Linux x64 | NetHogs (`nethogs`) | Install `nethogs` and WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev` for builds). Requires packet-capture permissions. Tray support depends on desktop environment. |
+| macOS ARM64 & Intel | `nettop` (built-in) | Ad-hoc signed, not notarized. |
 
-Windows 10 or Windows 11 x64.
+## Releases & Versioning
 
-Requires Microsoft Edge WebView2 Runtime.
+NeTracker uses [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`). `Cargo.toml` is the single source of truth; CI fails if `tauri.conf.json` or `ui/index.html` diverges.
 
-The ETW monitoring backend may require administrator
-access. If monitoring is denied, close Netracker and
-choose Run as administrator.
+On every push to `main`/`master` (or manual dispatch), `.github/workflows/build.yml`:
 
-Automatic launch at sign-in does not automatically
-grant administrative privileges.
+1. Verifies the version across `Cargo.toml`, `tauri.conf.json`, and `ui/index.html`.
+2. Builds 5 artifacts: `Netracker-Windows-x64.exe`, `Netracker-Linux-x64.tar.gz`, `Netracker-macOS-ARM64.zip`, `Netracker-macOS-Intel.zip`, and `Netracker-Source.zip`.
+3. If tag `v<version>` does not exist yet, creates the annotated tag, generates `SHA256SUMS.txt`, extracts release notes from [CHANGELOG.md](CHANGELOG.md), and publishes the GitHub Release.
 
-### Linux
+## Build from Source
 
-Requires NetHogs and the distribution's Tauri runtime
-dependencies, including WebKitGTK 4.1.
+Requires Rust stable and platform Tauri prerequisites.
 
-Install NetHogs using your distribution's package
-manager.
+```bash
+# Ubuntu runtime dependency
+sudo apt install nethogs
 
-For Ubuntu:
+# Build release binary
+cargo build --release
 
-    sudo apt install nethogs
-
-NetHogs requires appropriate packet-capture permissions.
-
-System tray support depends on the desktop environment.
-
-### macOS
-
-Uses the built-in nettop command.
-
-Intel and Apple Silicon targets are included.
-
-The GitHub build is ad-hoc signed, not notarized.
-
-## GitHub Actions
-
-Open:
-
-    Actions > Netracker Cross Platform Build
-
-Select Run workflow.
-
-Download the desired artifact.
-
-## Local development
-
-Install Rust stable and the platform-specific Tauri
-development prerequisites.
-
-Build:
-
-    cargo build --release
-
-Tests:
-
-    cargo test
-
-## Privacy
-
-Netracker stores network usage statistics locally.
-
-No remote API is required for application monitoring.
+# Run tests
+cargo test
+```
 
 ## Limitations
 
-- Statistics begin when monitoring starts.
-- No historical traffic is recovered from before startup.
-- Local network and VPN accounting may affect totals.
-- Per-process traffic is best effort.
-- Platform monitoring permissions are required.
-- NetHogs and nettop output formats can differ by version.
-- Closing the application completely stops monitoring.
-- Linux and macOS monitoring helpers run only while
-  the application is active.
-- ETW event-loss reporting is not yet implemented.
-- The current build is not intended for billing purposes.
+- Counters start when the app launches; no pre-startup traffic is recovered.
+- Per-process attribution is best effort; VPN and local network traffic may affect totals.
+- `nethogs` and `nettop` output formats can vary by OS/version.
+- Platform monitoring permissions are required; helpers run only while NeTracker is open.
+- ETW event-loss reporting is not yet implemented; not intended for billing.
 
-## Status
+## License
 
-Development build 0.3.0.
-
-Cross-platform compilation and runtime validation are
-required before a stable release.
+[MIT](LICENSE)
