@@ -1,4 +1,4 @@
-# NeTracker
+# NeTracker `v0.3.1`
 
 **See where your data goes.**
 
@@ -35,7 +35,8 @@ On every push to `main`/`master` (or manual dispatch), `.github/workflows/build.
 
 1. Verifies the version across `Cargo.toml`, `tauri.conf.json`, and `ui/index.html`.
 2. Builds 5 artifacts: `Netracker-Windows-x64.exe`, `Netracker-Linux-x64.tar.gz`, `Netracker-macOS-ARM64.zip`, `Netracker-macOS-Intel.zip`, and `Netracker-Source.zip`.
-3. If tag `v<version>` does not exist yet, creates the annotated tag, generates `SHA256SUMS.txt`, extracts release notes from [CHANGELOG.md](CHANGELOG.md), and publishes the GitHub Release.
+3. If tag `v<version>` does not exist yet (or is updated), publishes the tag and GitHub Release with `SHA256SUMS.txt` and extracted notes from [CHANGELOG.md](CHANGELOG.md). Feature branches publish `v<version>-test` pre-releases that are cleaned up on promotion to `main`.
+4. Official (non-prerelease) releases auto-update the version badge on line 1 of `README.md`, and `.github/workflows/sync-release-notes.yml` keeps release notes and the README version synced. Completed previous CI runs and artifacts are pruned automatically after each successful run (`retention-days: 7`).
 
 ## Build from Source
 

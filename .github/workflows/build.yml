@@ -7,11 +7,19 @@ on:
     branches:
       - main
       - master
+      - 'feat/**'
+      - 'hotfix/**'
+      - 'stage/**'
 
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
+  actions: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -25,6 +33,9 @@ jobs:
     outputs:
       version: ${{ steps.read.outputs.version }}
       tag: ${{ steps.read.outputs.tag }}
+      prerelease: ${{ steps.read.outputs.prerelease }}
+      title: ${{ steps.read.outputs.title }}
+      cleanup_test_tag: ${{ steps.read.outputs.cleanup_test_tag }}
 
     steps:
       - name: Checkout
@@ -42,20 +53,40 @@ jobs:
             exit 1
           fi
 
-          TAURI_VERSION=$(jq -r '.version' tauri.conf.json)
-          if [ "$TAURI_VERSION" != "$VERSION" ]; then
-            echo "Version mismatch: Cargo.toml=$VERSION, tauri.conf.json=$TAURI_VERSION" >&2
-            exit 1
+          if [ -f tauri.conf.json ]; then
+            TAURI_VERSION=$(jq -r '.version' tauri.conf.json)
+            if [ "$TAURI_VERSION" != "$VERSION" ]; then
+              echo "Version mismatch: Cargo.toml=$VERSION, tauri.conf.json=$TAURI_VERSION" >&2
+              exit 1
+            fi
           fi
 
-          if ! grep -q "v${VERSION}" ui/index.html; then
-            echo "Version mismatch: ui/index.html does not contain v${VERSION}" >&2
-            exit 1
+          if [ -f ui/index.html ]; then
+            if ! grep -q "v${VERSION}" ui/index.html; then
+              echo "Version mismatch: ui/index.html does not contain v${VERSION}" >&2
+              exit 1
+            fi
+          fi
+
+          BRANCH="${GITHUB_REF_NAME}"
+          if [[ "$BRANCH" == "main" || "$BRANCH" == "master" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="v${VERSION}"
+            PRERELEASE="false"
+            TITLE="NeTracker v${VERSION}"
+            CLEANUP_TEST_TAG="v${VERSION}-test"
+          else
+            TAG="v${VERSION}-test"
+            PRERELEASE="true"
+            TITLE="NeTracker v${VERSION} (Test Pre-Release — ${BRANCH})"
+            CLEANUP_TEST_TAG=""
           fi
 
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "Verified version: v${VERSION}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+          echo "cleanup_test_tag=${CLEANUP_TEST_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Detected Branch=${BRANCH} Version=${VERSION} Tag=${TAG} PreRelease=${PRERELEASE}"
 
   build:
     name: ${{ matrix.name }}
@@ -267,7 +298,7 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: dist/
-          retention-days: 30
+          retention-days: 7
           if-no-files-found: error
 
   source:
@@ -293,13 +324,13 @@ jobs:
         with:
           name: Netracker-Source
           path: Netracker-Source.zip
-          retention-days: 30
+          retention-days: 7
 
   release:
     name: Tag & GitHub Release
     needs: [version, build, source]
     runs-on: ubuntu-latest
-    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/stage/'))) || github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout
@@ -307,31 +338,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check existing tag
-        id: tag_check
-        shell: bash
-        env:
-          TAG: ${{ needs.version.outputs.tag }}
-        run: |
-          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "Tag ${TAG} already exists; skipping release."
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Download build artifacts
-        if: steps.tag_check.outputs.exists != 'true'
         uses: actions/download-artifact@v4
         with:
           path: artifacts
 
       - name: Prepare release assets and notes
-        if: steps.tag_check.outputs.exists != 'true'
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
@@ -358,29 +376,88 @@ jobs:
           fi
 
           {
+            if [ "$PRERELEASE" = "true" ]; then
+              echo "> **Test Pre-Release** · Branch: \`${BRANCH}\` · Commit: \`$(git rev-parse --short HEAD)\`"
+              echo ""
+            fi
             echo "\`${TAG}\` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive"
             echo ""
             echo "$NOTES"
           } > release_notes.md
 
-      - name: Create and push git tag
-        if: steps.tag_check.outputs.exists != 'true'
+      - name: Publish Tag & GitHub Release
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
+          TITLE: ${{ needs.version.outputs.title }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          CLEANUP_TEST_TAG: ${{ needs.version.outputs.cleanup_test_tag }}
         run: |
+          set -euo pipefail
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "NeTracker $TAG"
-          git push origin "$TAG"
 
-      - name: Publish GitHub Release
-        if: steps.tag_check.outputs.exists != 'true'
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists; updating tag, notes, and assets..."
+            git tag -a -f "$TAG" "$GITHUB_SHA" -m "$TITLE"
+            git push origin "refs/tags/$TAG" --force
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md
+          else
+            echo "Creating new tag & release $TAG..."
+            FLAGS=""
+            if [ "$PRERELEASE" = "true" ]; then
+              FLAGS="--prerelease"
+            fi
+            gh release create "$TAG" release-assets/* \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file release_notes.md \
+              $FLAGS
+          fi
+
+          if [ -n "$CLEANUP_TEST_TAG" ] && gh release view "$CLEANUP_TEST_TAG" >/dev/null 2>&1; then
+            echo "Promoting complete — removing temporary pre-release $CLEANUP_TEST_TAG..."
+            gh release delete "$CLEANUP_TEST_TAG" --yes --cleanup-tag || true
+          fi
+
+      - name: Sync README latest official release version
+        if: needs.version.outputs.prerelease == 'false'
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh release create "$TAG" release-assets/* \
-            --title "NeTracker $TAG" \
-            --notes-file release_notes.md
+          set -euo pipefail
+
+          if [ ! -f README.md ]; then
+            exit 0
+          fi
+
+          sed -i "1s|^# NeTracker.*|# NeTracker \`${TAG}\`|" README.md
+
+          if ! git diff --quiet README.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add README.md
+            git commit -m "docs(readme): sync latest release version ${TAG} [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Cleanup old workflow runs & artifacts
+        if: success()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          CURRENT_RUN_ID="${{ github.run_id }}"
+          WORKFLOW_ID=$(gh api "repos/${{ github.repository }}/actions/runs/${CURRENT_RUN_ID}" --jq '.workflow_id')
+          echo "Cleaning up completed previous runs for workflow $WORKFLOW_ID (keeping run $CURRENT_RUN_ID)..."
+          gh api --paginate "repos/${{ github.repository }}/actions/workflows/${WORKFLOW_ID}/runs?per_page=100" \
+            --jq ".workflow_runs[] | select(.id != ${CURRENT_RUN_ID} and .status == \"completed\") | .id" \
+            | while read -r RUN_ID; do
+                [ -z "$RUN_ID" ] && continue
+                echo "Deleting old run $RUN_ID (and its artifacts)..."
+                gh api -X DELETE "repos/${{ github.repository }}/actions/runs/${RUN_ID}" || true
+              done
