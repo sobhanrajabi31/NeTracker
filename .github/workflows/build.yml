@@ -133,16 +133,19 @@ jobs:
           sudo apt-get install -y \
             build-essential \
             pkg-config \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
             libssl-dev \
-            patchelf \
-            libxdo-dev \
-            file \
-            curl \
-            wget
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxcb-render0-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxi-dev \
+            libxcursor-dev \
+            libxrandr-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable

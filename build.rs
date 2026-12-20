@@ -1,9 +1,7 @@
 fn main() {
-    tauri_build::build();
+    slint_build::compile("ui/app.slint").expect("Failed to compile Slint UI");
 
-    if std::env::var("CARGO_CFG_TARGET_OS")
-        .as_deref() == Ok("windows")
-    {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=native/windows.cpp");
 
         cc::Build::new()

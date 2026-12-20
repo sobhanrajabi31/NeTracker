@@ -3,247 +3,433 @@
     windows_subsystem = "windows"
 )]
 
+mod chart;
 mod config;
 mod engine;
 mod platform;
 mod storage;
-mod tray;
 
 use config::Config;
 use engine::{Engine, Snapshot};
 
-use std::sync::Mutex;
+use chrono::Local;
+use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 
-use tauri::{
-    AppHandle,
-    Manager,
-    State,
-    WindowEvent,
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::Duration,
 };
 
-use tauri_plugin_autostart::ManagerExt;
+slint::include_modules!();
 
-struct AppState {
-    config: Mutex<Config>,
-    engine: Mutex<Engine>,
-    tray_available: bool,
+struct UiState {
+    config: Config,
+    engine: Engine,
+    snapshot: Snapshot,
+    search: String,
+    sort_key: String,
+    sort_asc: bool,
+    hover_idx: Option<usize>,
+    dark_mode: bool,
+    refresh_timer: Timer,
+    toast_timer: Timer,
 }
 
-#[tauri::command]
-fn get_snapshot(
-    state: State<'_, AppState>,
-) -> Result<Snapshot, String> {
-    let engine = state.engine
-        .lock()
-        .map_err(|e| e.to_string())?;
-
-    Ok(engine.snapshot())
-}
-
-#[tauri::command]
-fn get_config(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<Config, String> {
-    let mut config = state.config
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
-
-    if let Ok(enabled) = app.autolaunch().is_enabled() {
-        config.start_with_system = enabled;
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut val = bytes as f64;
+    let mut idx = 0;
+    while val >= 1000.0 && idx < UNITS.len() - 1 {
+        val /= 1000.0;
+        idx += 1;
     }
-
-    Ok(config)
+    if idx == 0 {
+        format!("{} {}", bytes, UNITS[0])
+    } else if val >= 100.0 {
+        format!("{:.1} {}", val, UNITS[idx])
+    } else {
+        format!("{:.2} {}", val, UNITS[idx])
+    }
 }
 
-#[tauri::command]
-fn save_config(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    mut config: Config,
-) -> Result<Config, String> {
+fn format_speed(bytes_per_sec: f64, bits: bool) -> String {
+    let (mut val, units) = if bits {
+        (bytes_per_sec * 8.0, ["b/s", "Kb/s", "Mb/s", "Gb/s", "Tb/s"])
+    } else {
+        (bytes_per_sec, ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"])
+    };
+    let mut idx = 0;
+    while val >= 1000.0 && idx < units.len() - 1 {
+        val /= 1000.0;
+        idx += 1;
+    }
+    if idx == 0 {
+        format!("{:.0} {}", val, units[0])
+    } else if val >= 100.0 {
+        format!("{:.1} {}", val, units[idx])
+    } else {
+        format!("{:.2} {}", val, units[idx])
+    }
+}
+
+fn resolve_dark(theme: &str) -> bool {
+    match theme {
+        "light" => false,
+        "dark" => true,
+        _ => true,
+    }
+}
+
+fn normalize_history(snapshot: &Snapshot) -> Vec<(f64, f64)> {
+    snapshot.history.iter().copied().collect()
+}
+
+fn update_chart_and_tooltip(ui: &AppWindow, state: &UiState) {
+    let history = normalize_history(&state.snapshot);
+    let bits = state.config.speed_unit == "bits";
+
+    let img = chart::render(&history, state.dark_mode, state.hover_idx);
+    ui.set_chart_image(img);
+
+    if let Some(hi) = state.hover_idx.filter(|&i| i < 60) {
+        let mut points = [(0.0_f64, 0.0_f64); 60];
+        let take = history.len().min(60);
+        let offset = 60 - take;
+        for (i, sample) in history.iter().rev().take(take).rev().enumerate() {
+            points[offset + i] = *sample;
+        }
+        let secs_ago = 59 - hi;
+        let label = if secs_ago == 0 {
+            "Now".to_string()
+        } else {
+            format!("{}s ago", secs_ago)
+        };
+        ui.set_chart_tooltip_time(label.into());
+        ui.set_chart_tooltip_down(format!("↓ {}", format_speed(points[hi].0, bits)).into());
+        ui.set_chart_tooltip_up(format!("↑ {}", format_speed(points[hi].1, bits)).into());
+        ui.set_chart_tooltip_x(hi as f32 / 59.0);
+        ui.set_chart_tooltip_visible(true);
+    } else {
+        ui.set_chart_tooltip_visible(false);
+    }
+}
+
+fn update_ui(ui: &AppWindow, state: &mut UiState) {
+    state.snapshot = state.engine.snapshot();
+    let s = &state.snapshot;
+    let bits = state.config.speed_unit == "bits";
+
+    ui.set_dark_mode(state.dark_mode);
+    ui.set_running(s.running);
+    ui.set_date_text(Local::now().format("%b %d, %Y").to_string().into());
+    ui.set_since_text(
+        if s.since.is_empty() {
+            "Starting monitor...".into()
+        } else {
+            format!("Monitoring since {}", s.since).into()
+        },
+    );
+    ui.set_version_text(format!("v{}", env!("CARGO_PKG_VERSION")).into());
+
+    let err = s
+        .error
+        .as_deref()
+        .or(s.storage_error.as_deref())
+        .unwrap_or("");
+    ui.set_error_text(err.into());
+
+    let total = s.download.saturating_add(s.upload);
+    ui.set_total_text(format_bytes(total).into());
+    ui.set_download_text(format_bytes(s.download).into());
+    ui.set_upload_text(format_bytes(s.upload).into());
+    ui.set_down_speed_text(format_speed(s.down_speed, bits).into());
+    ui.set_up_speed_text(format_speed(s.up_speed, bits).into());
+
+    let peak = s
+        .history
+        .iter()
+        .flat_map(|(d, u)| [*d, *u])
+        .fold(0.0_f64, f64::max);
+    ui.set_peak_text(
+        if peak > 0.0 {
+            format!("Peak {}", format_speed(peak, bits)).into()
+        } else {
+            "".into()
+        },
+    );
+
+    update_chart_and_tooltip(ui, state);
+
+    let query = state.search.trim().to_lowercase();
+    let mut entries: Vec<(String, u64, u64, f64, f64, u64)> = s
+        .apps
+        .iter()
+        .filter(|(name, _)| query.is_empty() || name.to_lowercase().contains(&query))
+        .map(|(name, u)| {
+            let t = u.download.saturating_add(u.upload);
+            (name.clone(), u.download, u.upload, u.down_speed, u.up_speed, t)
+        })
+        .collect();
+
+    entries.sort_by(|a, b| {
+        let ord = match state.sort_key.as_str() {
+            "name" => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
+            "download" => a.1.cmp(&b.1),
+            "upload" => a.2.cmp(&b.2),
+            "speed" => (a.3 + a.4)
+                .partial_cmp(&(b.3 + b.4))
+                .unwrap_or(std::cmp::Ordering::Equal),
+            _ => a.5.cmp(&b.5),
+        };
+        if state.sort_asc { ord } else { ord.reverse() }
+    });
+
+    let max_total = entries.iter().map(|e| e.5).max().unwrap_or(1).max(1);
+    let rows: Vec<AppRow> = entries
+        .into_iter()
+        .map(|(proc_name, dl, ul, ds, us, t)| {
+            let sp = ds + us;
+            let display = proc_name
+                .strip_suffix(".exe")
+                .or_else(|| proc_name.strip_suffix(".EXE"))
+                .unwrap_or(&proc_name)
+                .to_string();
+            let down_pct = if t > 0 { dl as f32 / t as f32 } else { 0.0 };
+            let up_pct = if t > 0 { 1.0 - down_pct } else { 0.0 };
+
+            AppRow {
+                name: display.into(),
+                process_name: proc_name.into(),
+                download: format_bytes(dl).into(),
+                upload: format_bytes(ul).into(),
+                speed: if sp > 0.0 {
+                    format_speed(sp, bits).into()
+                } else {
+                    "—".into()
+                },
+                total: format_bytes(t).into(),
+                active: sp > 0.0,
+                usage_ratio: t as f32 / max_total as f32,
+                down_pct,
+                up_pct,
+                down_speed: format_speed(ds, bits).into(),
+                up_speed: format_speed(us, bits).into(),
+            }
+        })
+        .collect();
+
+    ui.set_app_count(rows.len() as i32);
+    ui.set_apps(ModelRc::new(VecModel::from(rows)));
+}
+
+fn show_toast(ui: &AppWindow, state: &mut UiState, message: &str) {
+    ui.set_toast_text(message.into());
+    ui.set_toast_visible(true);
+    let weak = ui.as_weak();
+    state.toast_timer.start(
+        TimerMode::SingleShot,
+        Duration::from_millis(2200),
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_toast_visible(false);
+            }
+        },
+    );
+}
+
+fn start_refresh_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
+    let ms = state_rc.borrow().config.refresh_ms.clamp(500, 5000);
+    let weak = ui.as_weak();
+    let st = Rc::clone(state_rc);
+    state_rc.borrow().refresh_timer.start(
+        TimerMode::Repeated,
+        Duration::from_millis(ms),
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                update_ui(&ui, &mut st.borrow_mut());
+            }
+        },
+    );
+}
+
+fn main() -> Result<(), slint::PlatformError> {
+    let mut config = storage::load::<Config>("config.json").unwrap_or_default();
     config.validate();
 
-    if !state.tray_available {
-        config.close_to_tray = false;
-        config.start_minimized = false;
-    }
+    let engine = Engine::start().expect("Unable to start monitoring engine");
+    let dark_mode = resolve_dark(&config.theme);
 
-    let mut current = state.config
-        .lock()
-        .map_err(|e| e.to_string())?;
+    let ui = AppWindow::new()?;
 
-    let startup = app.autolaunch();
+    let state = Rc::new(RefCell::new(UiState {
+        config,
+        engine,
+        snapshot: Snapshot::default(),
+        search: String::new(),
+        sort_key: "total".into(),
+        sort_asc: false,
+        hover_idx: None,
+        dark_mode,
+        refresh_timer: Timer::default(),
+        toast_timer: Timer::default(),
+    }));
 
-    let actual = startup.is_enabled()
-        .unwrap_or(current.start_with_system);
+    update_ui(&ui, &mut state.borrow_mut());
+    start_refresh_timer(&ui, &state);
 
-    if config.start_with_system != actual {
-        if config.start_with_system {
-            startup.enable()
-                .map_err(|e| e.to_string())?;
-        } else {
-            startup.disable()
-                .map_err(|e| e.to_string())?;
-        }
-    }
-
-    storage::save("config.json", &config)?;
-
-    *current = config.clone();
-
-    Ok(config)
-}
-
-#[tauri::command]
-fn reset_statistics(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    state.engine
-        .lock()
-        .map_err(|e| e.to_string())?
-        .reset()
-}
-
-#[tauri::command]
-fn tray_available(
-    state: State<'_, AppState>,
-) -> bool {
-    state.tray_available
-}
-
-#[tauri::command]
-fn quit_app(app: AppHandle) {
-    app.exit(0);
-}
-
-fn main() {
-    let app = tauri::Builder::default()
-
-        .plugin(
-            tauri_plugin_single_instance::init(
-                |app, _, _| {
-                    if let Some(window) =
-                        app.get_webview_window("main")
-                    {
-                        let _ = window.show();
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
-                    }
-                },
-            ),
-        )
-
-        .plugin(
-            tauri_plugin_autostart::init(
-                tauri_plugin_autostart::MacosLauncher::AppleScript,
-                Some(vec!["--autostart"]),
-            ),
-        )
-
-        .invoke_handler(tauri::generate_handler![
-            get_snapshot,
-            get_config,
-            save_config,
-            reset_statistics,
-            tray_available,
-            quit_app,
-        ])
-
-        .setup(|app| {
-            let mut config =
-                storage::load::<Config>("config.json")
-                    .unwrap_or_default();
-
-            config.validate();
-
-            let tray_available = match tray::setup(app) {
-                Ok(()) => true,
-                Err(error) => {
-                    eprintln!("Tray unavailable: {}", error);
-                    false
-                }
-            };
-
-            if !tray_available {
-                config.close_to_tray = false;
-                config.start_minimized = false;
-            }
-
-            let engine = Engine::start()
-                .map_err(std::io::Error::other)?;
-
-            let autostart = std::env::args()
-                .any(|arg| arg == "--autostart");
-
-            let hide_at_start =
-                autostart &&
-                config.start_minimized &&
-                tray_available;
-
-            app.manage(AppState {
-                config: Mutex::new(config),
-                engine: Mutex::new(engine),
-                tray_available,
-            });
-
-            if !hide_at_start {
-                if let Some(window) =
-                    app.get_webview_window("main")
-                {
-                    window.show()?;
-                }
-            }
-
-            Ok(())
-        })
-
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested {
-                api,
-                ..
-            } = event {
-                let Some(state) =
-                    window.try_state::<AppState>()
-                else {
-                    return;
-                };
-
-                let hide = state.config
-                    .lock()
-                    .map(|config| {
-                        config.close_to_tray &&
-                        state.tray_available
-                    })
-                    .unwrap_or(false);
-
-                if hide {
-                    api.prevent_close();
-
-                    let _ = window.hide();
+    // Toggle theme
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_toggle_theme(move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                s.dark_mode = !s.dark_mode;
+                s.config.theme = if s.dark_mode { "dark" } else { "light" }.into();
+                let _ = storage::save("config.json", &s.config);
+                let msg = if s.dark_mode {
+                    "Dark appearance"
                 } else {
-                    api.prevent_close();
-
-                    window.app_handle().exit(0);
-                }
+                    "Light appearance"
+                };
+                update_ui(&ui, &mut s);
+                show_toast(&ui, &mut s, msg);
             }
-        })
+        });
+    }
 
-        .build(tauri::generate_context!())
-        .expect("Unable to build Netracker");
+    // Search changed
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_search_changed(move |text| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                s.search = text.to_string();
+                update_ui(&ui, &mut s);
+            }
+        });
+    }
 
-    app.run(|handle, event| {
-        if let tauri::RunEvent::Exit = event {
-            if let Some(state) =
-                handle.try_state::<AppState>()
-            {
-                if let Ok(mut engine) =
-                    state.engine.lock()
+    // Sort by column
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_sort_by(move |key| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                let k = key.to_string();
+                if s.sort_key == k {
+                    s.sort_asc = !s.sort_asc;
+                } else {
+                    s.sort_asc = k == "name";
+                    s.sort_key = k;
+                }
+                ui.set_sort_key(s.sort_key.clone().into());
+                ui.set_sort_asc(s.sort_asc);
+                update_ui(&ui, &mut s);
+            }
+        });
+    }
+
+    // Open settings
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_open_settings(move || {
+            if let Some(ui) = weak.upgrade() {
+                let s = st.borrow();
+                ui.set_draft_theme(s.config.theme.clone().into());
+                ui.set_draft_refresh_ms(s.config.refresh_ms as i32);
+                ui.set_draft_units(s.config.speed_unit.clone().into());
+            }
+        });
+    }
+
+    // Save settings
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_save_settings(move |theme, refresh_ms, units| {
+            if let Some(ui) = weak.upgrade() {
+                let mut restart = false;
                 {
-                    engine.stop();
+                    let mut s = st.borrow_mut();
+                    let mut next = s.config.clone();
+                    next.theme = theme.to_string();
+                    next.refresh_ms = refresh_ms.max(500) as u64;
+                    next.speed_unit = units.to_string();
+                    next.validate();
+
+                    match storage::save("config.json", &next) {
+                        Ok(()) => {
+                            restart = next.refresh_ms != s.config.refresh_ms;
+                            s.dark_mode = resolve_dark(&next.theme);
+                            s.config = next;
+                            ui.set_settings_error("".into());
+                            ui.set_settings_open(false);
+                            update_ui(&ui, &mut s);
+                            show_toast(&ui, &mut s, "Changes saved");
+                        }
+                        Err(err) => {
+                            ui.set_settings_error(err.into());
+                        }
+                    }
+                }
+                if restart {
+                    start_refresh_timer(&ui, &st);
                 }
             }
-        }
-    });
+        });
+    }
+
+    // Reset usage
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_reset_usage(move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                match s.engine.reset() {
+                    Ok(()) => {
+                        ui.set_settings_error("".into());
+                        ui.set_settings_open(false);
+                        update_ui(&ui, &mut s);
+                        show_toast(&ui, &mut s, "Usage reset");
+                    }
+                    Err(err) => {
+                        ui.set_settings_error(err.into());
+                    }
+                }
+            }
+        });
+    }
+
+    // Quit
+    {
+        ui.on_quit_app(|| {
+            let _ = slint::quit_event_loop();
+        });
+    }
+
+    // Chart hover
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_chart_hover(move |rel_x| {
+            if let Some(ui) = weak.upgrade() {
+                let idx = (rel_x.clamp(0.0, 1.0) * 59.0).round() as usize;
+                let mut s = st.borrow_mut();
+                if s.hover_idx != Some(idx) {
+                    s.hover_idx = Some(idx);
+                    update_chart_and_tooltip(&ui, &s);
+                }
+            }
+        });
+    }
+
+    ui.run()?;
+    state.borrow_mut().engine.stop();
+    Ok(())
 }

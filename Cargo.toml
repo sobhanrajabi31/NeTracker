@@ -1,33 +1,23 @@
 [package]
 name = "netracker"
-version = "0.3.2"
+version = "0.3.4"
 edition = "2021"
 description = "A lightweight desktop network usage monitor"
 license = "MIT"
 build = "build.rs"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+slint-build = "1.9"
 cc = "1"
 
 [dependencies]
-tauri = { version = "2", features = [
-    "tray-icon",
-    "image-png"
-] }
-
-tauri-plugin-autostart = "2"
-tauri-plugin-single-instance = "2"
+slint = { version = "1.9", default-features = false, features = ["compat-1-2", "std", "backend-winit", "renderer-femtovg", "renderer-software"] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = "0.4"
 directories = "6"
 tempfile = "3"
-
-[features]
-default = ["custom-protocol"]
-custom-protocol = ["tauri/custom-protocol"]
 
 [profile.release]
 opt-level = 3
