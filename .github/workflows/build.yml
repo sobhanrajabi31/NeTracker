@@ -415,9 +415,10 @@ jobs:
           fi
 
       - name: Sync README latest official release version
-        if: needs.version.outputs.prerelease == 'false'
+        if: success() && needs.version.outputs.prerelease == 'false'
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
@@ -426,13 +427,19 @@ jobs:
             exit 0
           fi
 
-          sed -i "1s|^# NeTracker.*|# NeTracker \`${TAG}\`|" README.md
+          LATEST_TAG=$(gh release list --exclude-pre-releases --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""')
+          if [ -z "$LATEST_TAG" ]; then
+            LATEST_TAG="$TAG"
+          fi
+
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          sed -i "1s|^# NeTracker.*|# NeTracker \`${LATEST_TAG}\`|" README.md
 
           if ! git diff --quiet README.md; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add README.md
-            git commit -m "docs(readme): sync latest release version ${TAG} [skip ci]"
+            git commit -m "docs(readme): sync latest release version ${LATEST_TAG} [skip ci]"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
 
