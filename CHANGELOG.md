@@ -2,16 +2,10 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
-## [0.4.1] - 2026-12-20
+## [0.3.2] - 2026-12-20
 
-- **Restore Tauri v2 UI (`ui/`, `src/main.rs`, `src/tray.rs`, `tauri.conf.json`, `capabilities/default.json`):** Restore the HTML/CSS/JS frontend with system tray, single-instance, and sign-in autostart; remove `src/gui.rs` (`eframe`/`egui`).
-- **CI & Docs (`.github/workflows/build.yml`, `README.md`):** Restore Linux WebKitGTK build dependencies while keeping always-on workflow run cleanup, `fix/**` pre-releases, no-delete tag policy, and README version sync.
-
-## [0.4.0] - 2026-12-20
-
-- **Pure Rust UI (`src/gui.rs`, `src/main.rs`, `Cargo.toml`, `build.rs`):** Migrate desktop UI from Tauri v2/WebView to native `eframe`/`egui` `0.29.1` with dark/light palettes, custom 60s dual-series bandwidth graph, sortable/searchable application table, and settings modal; removes WebView2/WebKitGTK runtime dependencies.
-- **Cleanup:** Remove `src/tray.rs`, `tauri.conf.json`, `capabilities/default.json`, and `ui/`.
-- **CI (`.github/workflows/build.yml`):** Switch Linux build dependencies to OpenGL/X11/Wayland packages for `eframe`.
+- **UI (`ui/`, `src/main.rs`, `src/tray.rs`, `tauri.conf.json`, `capabilities/default.json`):** Keep Tauri v2 HTML/CSS/JS frontend with system tray, single-instance, and sign-in autostart.
+- **CI (`.github/workflows/build.yml`, `.github/workflows/sync-release-notes.yml`):** Add `concurrency` cancellation, `retention-days: 7`, dedicated `cleanup` job (`if: always()`) pruning old completed runs while keeping the latest run, `fix/**` pre-releases, no-delete tag/release policy, and automatic `README.md` official-release version sync.
 
 ## [0.3.1] - 2026-12-20
 
