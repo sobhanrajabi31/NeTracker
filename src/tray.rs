@@ -1,4 +1,7 @@
 use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+const DOUBLE_CLICK_MS: u64 = 400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
@@ -11,7 +14,7 @@ mod imp {
     use super::*;
     use tray_icon::{
         menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
-        Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+        Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent,
     };
 
     pub struct TrayController {
@@ -47,6 +50,7 @@ mod imp {
             #[allow(unused_mut)]
             let mut builder = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
+                .with_menu_on_left_click(false)
                 .with_tooltip("NeTracker")
                 .with_icon(icon);
 
@@ -70,14 +74,38 @@ mod imp {
                 }
             }));
 
+            #[cfg(target_os = "macos")]
+            let last_click = std::sync::Mutex::new(None::<Instant>);
+
             TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-                if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                } = event
-                {
-                    let _ = tx.send(TrayAction::Open);
+                match event {
+                    TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
+                        let _ = tx.send(TrayAction::Open);
+                    }
+                    #[cfg(target_os = "macos")]
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: tray_icon::MouseButtonState::Up,
+                        ..
+                    } => {
+                        if let Ok(mut guard) = last_click.lock() {
+                            let now = Instant::now();
+                            if let Some(prev) = *guard {
+                                if now.duration_since(prev)
+                                    <= Duration::from_millis(DOUBLE_CLICK_MS)
+                                {
+                                    *guard = None;
+                                    let _ = tx.send(TrayAction::Open);
+                                    return;
+                                }
+                            }
+                            *guard = Some(now);
+                        }
+                    }
+                    _ => {}
                 }
             }));
 
@@ -103,6 +131,7 @@ mod imp {
     struct NetrackerTray {
         tx: Sender<TrayAction>,
         icon_pixmap: Vec<Icon>,
+        last_activate: Option<Instant>,
     }
 
     impl Tray for NetrackerTray {
@@ -119,7 +148,15 @@ mod imp {
         }
 
         fn activate(&mut self, _x: i32, _y: i32) {
-            let _ = self.tx.send(TrayAction::Open);
+            let now = Instant::now();
+            if let Some(prev) = self.last_activate {
+                if now.duration_since(prev) <= Duration::from_millis(DOUBLE_CLICK_MS) {
+                    self.last_activate = None;
+                    let _ = self.tx.send(TrayAction::Open);
+                    return;
+                }
+            }
+            self.last_activate = Some(now);
         }
 
         fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -179,6 +216,7 @@ mod imp {
             let tray = NetrackerTray {
                 tx,
                 icon_pixmap: load_icon_pixmap(),
+                last_activate: None,
             };
             let service = TrayService::new(tray);
             let handle = service.handle();

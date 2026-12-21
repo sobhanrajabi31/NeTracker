@@ -404,6 +404,7 @@ fn show_and_focus(ui: &AppWindow) {
     apply_linux_min_size(ui);
     ui.window().set_minimized(false);
     ui.window().with_winit_window(|w| {
+        w.set_minimized(false);
         w.focus_window();
     });
 }
@@ -532,13 +533,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.config.theme = if s.dark_mode { "dark" } else { "light" }.into();
                 let _ = storage::save("config.json", &s.config);
                 sync_settings_props(&ui, &s);
-                let msg = if s.dark_mode {
-                    "Dark appearance"
-                } else {
-                    "Light appearance"
-                };
                 update_ui(&ui, &mut s);
-                show_toast(&ui, &mut s, msg);
             }
         });
     }
@@ -873,12 +868,14 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Custom titlebar: minimize
+    // Custom titlebar: minimize (use winit directly to avoid stale Slint cache on Linux)
     {
         let weak = ui.as_weak();
         ui.on_minimize_window(move || {
             if let Some(ui) = weak.upgrade() {
-                ui.window().set_minimized(true);
+                ui.window().with_winit_window(|w| {
+                    w.set_minimized(true);
+                });
             }
         });
     }
