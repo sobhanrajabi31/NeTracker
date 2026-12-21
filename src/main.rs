@@ -3,11 +3,13 @@
     windows_subsystem = "windows"
 )]
 
+mod autostart;
 mod chart;
 mod config;
 mod engine;
 mod platform;
 mod storage;
+mod tray;
 
 use config::Config;
 use engine::{Engine, Snapshot};
@@ -20,7 +22,7 @@ use std::{
     cell::RefCell,
     process::Command,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 slint::include_modules!();
@@ -34,7 +36,11 @@ struct UiState {
     sort_asc: bool,
     hover_idx: Option<usize>,
     dark_mode: bool,
+    last_titlebar_click: Option<Instant>,
+    tray_available: bool,
+    tray: Option<tray::TrayController>,
     refresh_timer: Timer,
+    tray_timer: Timer,
     toast_timer: Timer,
 }
 
@@ -325,6 +331,50 @@ fn start_refresh_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
     );
 }
 
+fn sync_settings_props(ui: &AppWindow, state: &UiState) {
+    ui.set_current_theme(state.config.theme.clone().into());
+    ui.set_current_refresh_ms(state.config.refresh_ms as i32);
+    ui.set_current_units(state.config.speed_unit.clone().into());
+    ui.set_start_with_system(state.config.start_with_system);
+    ui.set_close_to_tray(state.config.close_to_tray);
+    ui.set_start_minimized(state.config.start_minimized);
+    ui.set_tray_available(state.tray_available);
+}
+
+fn show_and_focus(ui: &AppWindow) {
+    let _ = ui.show();
+    ui.window().set_minimized(false);
+    ui.window().with_winit_window(|w| {
+        w.focus_window();
+    });
+}
+
+fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
+    let weak = ui.as_weak();
+    let st = Rc::clone(state_rc);
+    state_rc.borrow().tray_timer.start(
+        TimerMode::Repeated,
+        Duration::from_millis(150),
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                let actions = {
+                    let s = st.borrow();
+                    s.tray.as_ref().map(|t| t.poll()).unwrap_or_default()
+                };
+                for action in actions {
+                    match action {
+                        tray::TrayAction::Open => show_and_focus(&ui),
+                        tray::TrayAction::Quit => {
+                            save_window_state(&ui, &mut st.borrow_mut());
+                            let _ = slint::quit_event_loop();
+                        }
+                    }
+                }
+            }
+        },
+    );
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     // Use synchronous software rendering on Windows to prevent
     // OpenGL/WGL swapchain tearing and transparent gaps during resize.
@@ -335,6 +385,20 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let mut config = storage::load::<Config>("config.json").unwrap_or_default();
     config.validate();
+    config.start_with_system = autostart::is_enabled();
+
+    let tray_controller = match tray::TrayController::setup() {
+        Ok(ctrl) => Some(ctrl),
+        Err(err) => {
+            eprintln!("Tray unavailable: {}", err);
+            None
+        }
+    };
+    let tray_available = tray_controller.is_some();
+    if !tray_available {
+        config.close_to_tray = false;
+        config.start_minimized = false;
+    }
 
     let engine = Engine::start().expect("Unable to start monitoring engine");
     let dark_mode = resolve_dark(&config.theme);
@@ -357,12 +421,13 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_is_maximized(config.window_maximized);
 
     ui.set_backend_text(backend_name().into());
-    ui.set_draft_theme(config.theme.clone().into());
-    ui.set_draft_refresh_ms(config.refresh_ms as i32);
-    ui.set_draft_units(config.speed_unit.clone().into());
     if let Ok(dir) = storage::directory() {
         ui.set_data_folder_text(dir.display().to_string().into());
     }
+
+    let hide_at_start = std::env::args().any(|arg| arg == "--autostart")
+        && config.start_minimized
+        && tray_available;
 
     let state = Rc::new(RefCell::new(UiState {
         config,
@@ -373,14 +438,22 @@ fn main() -> Result<(), slint::PlatformError> {
         sort_asc: false,
         hover_idx: None,
         dark_mode,
+        last_titlebar_click: None,
+        tray_available,
+        tray: tray_controller,
         refresh_timer: Timer::default(),
+        tray_timer: Timer::default(),
         toast_timer: Timer::default(),
     }));
 
+    sync_settings_props(&ui, &state.borrow());
     update_ui(&ui, &mut state.borrow_mut());
     start_refresh_timer(&ui, &state);
+    if tray_available {
+        start_tray_timer(&ui, &state);
+    }
 
-    // Toggle theme
+    // Toggle theme (instant save)
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
@@ -389,8 +462,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = st.borrow_mut();
                 s.dark_mode = !s.dark_mode;
                 s.config.theme = if s.dark_mode { "dark" } else { "light" }.into();
-                ui.set_draft_theme(s.config.theme.clone().into());
                 let _ = storage::save("config.json", &s.config);
+                sync_settings_props(&ui, &s);
                 let msg = if s.dark_mode {
                     "Dark appearance"
                 } else {
@@ -442,46 +515,134 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = Rc::clone(&state);
         ui.on_open_settings(move || {
             if let Some(ui) = weak.upgrade() {
-                let s = st.borrow();
-                ui.set_draft_theme(s.config.theme.clone().into());
-                ui.set_draft_refresh_ms(s.config.refresh_ms as i32);
-                ui.set_draft_units(s.config.speed_unit.clone().into());
+                let mut s = st.borrow_mut();
+                s.config.start_with_system = autostart::is_enabled();
+                sync_settings_props(&ui, &s);
             }
         });
     }
 
-    // Save settings
+    // Instant save: theme
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
-        ui.on_save_settings(move |theme, refresh_ms, units| {
+        ui.on_set_theme(move |theme| {
             if let Some(ui) = weak.upgrade() {
-                let mut restart = false;
+                let mut s = st.borrow_mut();
+                s.config.theme = theme.to_string();
+                s.config.validate();
+                s.dark_mode = resolve_dark(&s.config.theme);
+                match storage::save("config.json", &s.config) {
+                    Ok(()) => ui.set_settings_error("".into()),
+                    Err(err) => ui.set_settings_error(err.into()),
+                }
+                sync_settings_props(&ui, &s);
+                update_ui(&ui, &mut s);
+            }
+        });
+    }
+
+    // Instant save: refresh interval
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_set_refresh(move |ms| {
+            if let Some(ui) = weak.upgrade() {
                 {
                     let mut s = st.borrow_mut();
-                    let mut next = s.config.clone();
-                    next.theme = theme.to_string();
-                    next.refresh_ms = refresh_ms.max(500) as u64;
-                    next.speed_unit = units.to_string();
-                    next.validate();
+                    s.config.refresh_ms = ms.max(500) as u64;
+                    s.config.validate();
+                    match storage::save("config.json", &s.config) {
+                        Ok(()) => ui.set_settings_error("".into()),
+                        Err(err) => ui.set_settings_error(err.into()),
+                    }
+                    sync_settings_props(&ui, &s);
+                }
+                start_refresh_timer(&ui, &st);
+            }
+        });
+    }
 
-                    match storage::save("config.json", &next) {
-                        Ok(()) => {
-                            restart = next.refresh_ms != s.config.refresh_ms;
-                            s.dark_mode = resolve_dark(&next.theme);
-                            s.config = next;
-                            ui.set_settings_error("".into());
-                            update_ui(&ui, &mut s);
-                            show_toast(&ui, &mut s, "Changes saved");
-                        }
-                        Err(err) => {
-                            ui.set_settings_error(err.into());
-                        }
+    // Instant save: speed units
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_set_units(move |units| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                s.config.speed_unit = units.to_string();
+                s.config.validate();
+                match storage::save("config.json", &s.config) {
+                    Ok(()) => ui.set_settings_error("".into()),
+                    Err(err) => ui.set_settings_error(err.into()),
+                }
+                sync_settings_props(&ui, &s);
+                update_ui(&ui, &mut s);
+            }
+        });
+    }
+
+    // Instant save: start on boot
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_toggle_startup(move |enabled| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                match autostart::set_enabled(enabled) {
+                    Ok(()) => {
+                        s.config.start_with_system = enabled;
+                        let _ = storage::save("config.json", &s.config);
+                        ui.set_settings_error("".into());
+                        show_toast(
+                            &ui,
+                            &mut s,
+                            if enabled {
+                                "Start on boot enabled"
+                            } else {
+                                "Start on boot disabled"
+                            },
+                        );
+                    }
+                    Err(err) => {
+                        ui.set_settings_error(err.into());
                     }
                 }
-                if restart {
-                    start_refresh_timer(&ui, &st);
+                sync_settings_props(&ui, &s);
+            }
+        });
+    }
+
+    // Instant save: close to tray
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_toggle_close_to_tray(move |enabled| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                s.config.close_to_tray = enabled && s.tray_available;
+                match storage::save("config.json", &s.config) {
+                    Ok(()) => ui.set_settings_error("".into()),
+                    Err(err) => ui.set_settings_error(err.into()),
                 }
+                sync_settings_props(&ui, &s);
+            }
+        });
+    }
+
+    // Instant save: start minimized
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_toggle_start_minimized(move |enabled| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                s.config.start_minimized = enabled && s.tray_available;
+                match storage::save("config.json", &s.config) {
+                    Ok(()) => ui.set_settings_error("".into()),
+                    Err(err) => ui.set_settings_error(err.into()),
+                }
+                sync_settings_props(&ui, &s);
             }
         });
     }
@@ -507,27 +668,24 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Save window state on close button
+    // Save window state on OS close request (hide to tray if enabled)
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
         ui.window().on_close_requested(move || {
             if let Some(ui) = weak.upgrade() {
-                save_window_state(&ui, &mut st.borrow_mut());
-            }
-            slint::CloseRequestResponse::HideWindow
-        });
-    }
-
-    // Quit
-    {
-        let weak = ui.as_weak();
-        let st = Rc::clone(&state);
-        ui.on_quit_app(move || {
-            if let Some(ui) = weak.upgrade() {
-                save_window_state(&ui, &mut st.borrow_mut());
+                let hide = {
+                    let mut s = st.borrow_mut();
+                    save_window_state(&ui, &mut s);
+                    s.config.close_to_tray && s.tray_available
+                };
+                if hide {
+                    let _ = ui.hide();
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
             }
             let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
         });
     }
 
@@ -566,14 +724,38 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Custom titlebar: drag window
+    // Custom titlebar: drag window (handles double-click maximize without drag flicker)
     {
         let weak = ui.as_weak();
+        let st = Rc::clone(&state);
         ui.on_drag_window(move || {
             if let Some(ui) = weak.upgrade() {
-                ui.window().with_winit_window(|w| {
-                    let _ = w.drag_window();
-                });
+                let is_double = {
+                    let mut s = st.borrow_mut();
+                    let now = Instant::now();
+                    if let Some(prev) = s.last_titlebar_click {
+                        if now.duration_since(prev) <= Duration::from_millis(350) {
+                            s.last_titlebar_click = None;
+                            true
+                        } else {
+                            s.last_titlebar_click = Some(now);
+                            false
+                        }
+                    } else {
+                        s.last_titlebar_click = Some(now);
+                        false
+                    }
+                };
+                if is_double {
+                    let next = !ui.window().is_maximized();
+                    ui.window().set_maximized(next);
+                    ui.set_is_maximized(next);
+                    ui.window().request_redraw();
+                } else {
+                    ui.window().with_winit_window(|w| {
+                        let _ = w.drag_window();
+                    });
+                }
             }
         });
     }
@@ -619,19 +801,28 @@ fn main() -> Result<(), slint::PlatformError> {
                 let next = !ui.window().is_maximized();
                 ui.window().set_maximized(next);
                 ui.set_is_maximized(next);
+                ui.window().request_redraw();
             }
         });
     }
 
-    // Custom titlebar: close
+    // Custom titlebar: close (hide to tray if enabled)
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
         ui.on_close_window(move || {
             if let Some(ui) = weak.upgrade() {
-                save_window_state(&ui, &mut st.borrow_mut());
+                let hide = {
+                    let mut s = st.borrow_mut();
+                    save_window_state(&ui, &mut s);
+                    s.config.close_to_tray && s.tray_available
+                };
+                if hide {
+                    let _ = ui.hide();
+                } else {
+                    let _ = slint::quit_event_loop();
+                }
             }
-            let _ = slint::quit_event_loop();
         });
     }
 
@@ -644,7 +835,10 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    ui.run()?;
+    if !hide_at_start {
+        ui.show()?;
+    }
+    slint::run_event_loop_until_quit()?;
     state.borrow_mut().engine.stop();
     Ok(())
 }

@@ -2,6 +2,13 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.6] - 2026-12-20
+
+- **Instant-save Settings (`ui/app.slint`, `src/main.rs`):** Remove the `Save changes` button; every setting (theme, refresh rate, speed units, startup, tray behavior) persists to `config.json` immediately on change.
+- **Cross-platform System Tray (`src/tray.rs`, `Cargo.toml`):** Add native tray icon with `Open NeTracker`, `Settings`, and `Quit` menu using `tray-icon` on Windows/macOS and pure-Rust D-Bus `ksni` on Linux; support `Close to tray` and `Start minimized` using `run_event_loop_until_quit()`.
+- **Cross-platform Start on boot (`src/autostart.rs`):** Toggle native startup registration via `HKCU\...\Run` on Windows, `LaunchAgents` plist on macOS, and `~/.config/autostart/netracker.desktop` on Linux.
+- **Windows executable icon (`build.rs`, `Cargo.toml`):** Embed `icons/icon.ico` and version metadata into `Netracker-Windows-x64.exe` via `winresource`.
+
 ## [0.3.5] - 2026-12-20
 
 - **Frameless custom titlebar (`ui/app.slint`, `src/main.rs`, `Cargo.toml`):** Enable `no-frame: true` with an integrated `36px` titlebar (vector logo, active tab indicator, minimize/maximize/restore/close controls) styled for dark/light themes.
