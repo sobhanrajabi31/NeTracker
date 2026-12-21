@@ -1,0 +1,556 @@
+use crate::storage;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::mpsc::Sender,
+    time::{Duration, Instant},
+};
+
+const API_LATEST_URL: &str = "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases/latest";
+const ALLOWED_HOSTS: &[&str] = &[
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024; // 1 MB
+const MAX_ASSET_BYTES: u64 = 100 * 1024 * 1024; // 100 MB
+const STREAM_BUF_SIZE: usize = 64 * 1024; // 64 KB
+
+#[derive(Clone, Debug)]
+pub struct ReleaseInfo {
+    pub version: String,
+    pub tag: String,
+    pub notes: String,
+    pub asset_name: String,
+    pub asset_url: String,
+    pub checksums_url: String,
+    pub updater_url: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum UpdateEvent {
+    Checking,
+    UpToDate,
+    Available(ReleaseInfo),
+    DownloadProgress(f32),
+    Installing,
+    Error(String),
+}
+
+pub fn expected_asset_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Netracker-Windows-x64.exe"
+    } else if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            "Netracker-macOS-ARM64.zip"
+        } else {
+            "Netracker-macOS-Intel.zip"
+        }
+    } else {
+        "Netracker-Linux-x64.tar.gz"
+    }
+}
+
+fn updater_asset_name() -> &'static str {
+    "Netracker-Updater-Windows-x64.exe"
+}
+
+fn updater_bin_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "netracker-updater.exe"
+    } else {
+        "netracker-updater"
+    }
+}
+
+fn validate_https_url(url: &str) -> Result<(), String> {
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| "Insecure update URL rejected.".to_string())?;
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.contains('@') {
+        return Err("Invalid credentials in update URL.".into());
+    }
+    let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
+    if ALLOWED_HOSTS.iter().any(|&allowed| host == allowed) {
+        Ok(())
+    } else {
+        Err(format!("Untrusted update host rejected: {}", host))
+    }
+}
+
+fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
+    let clean = version.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+fn is_newer(remote: &str, current: &str) -> bool {
+    match (parse_semver(remote), parse_semver(current)) {
+        (Some(r), Some(c)) => r > c,
+        _ => false,
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn compact_notes(body: &str) -> String {
+    body.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("`v"))
+        .take(6)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn build_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(30))
+        .redirects(5)
+        .build()
+}
+
+pub fn check_for_updates(tx: Sender<UpdateEvent>) {
+    let _ = tx.send(UpdateEvent::Checking);
+    if let Err(err) = validate_https_url(API_LATEST_URL) {
+        let _ = tx.send(UpdateEvent::Error(err));
+        return;
+    }
+
+    let agent = build_agent();
+    let ua = format!("NeTracker/{}", env!("CARGO_PKG_VERSION"));
+    let resp = match agent
+        .get(API_LATEST_URL)
+        .set("User-Agent", &ua)
+        .set("Accept", "application/vnd.github+json")
+        .call()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = tx.send(UpdateEvent::Error(format!("Update check failed: {}", e)));
+            return;
+        }
+    };
+
+    let json: serde_json::Value = match resp.into_json() {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = tx.send(UpdateEvent::Error(format!("Invalid release data: {}", e)));
+            return;
+        }
+    };
+
+    if json.get("draft").and_then(|v| v.as_bool()).unwrap_or(false)
+        || json
+            .get("prerelease")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    {
+        let _ = tx.send(UpdateEvent::UpToDate);
+        return;
+    }
+
+    let tag = match json.get("tag_name").and_then(|v| v.as_str()) {
+        Some(t) if !t.is_empty() => t.to_string(),
+        _ => {
+            let _ = tx.send(UpdateEvent::Error("Missing release tag.".into()));
+            return;
+        }
+    };
+
+    if !is_newer(&tag, env!("CARGO_PKG_VERSION")) {
+        let _ = tx.send(UpdateEvent::UpToDate);
+        return;
+    }
+
+    let assets = match json.get("assets").and_then(|v| v.as_array()) {
+        Some(a) => a,
+        None => {
+            let _ = tx.send(UpdateEvent::Error("Release contains no assets.".into()));
+            return;
+        }
+    };
+
+    let want_asset = expected_asset_name();
+    let want_updater = updater_asset_name();
+    let mut asset_url: Option<String> = None;
+    let mut checksums_url: Option<String> = None;
+    let mut updater_url: Option<String> = None;
+
+    for item in assets {
+        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let url = item
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if name == want_asset {
+            asset_url = Some(url.to_string());
+        } else if name == "SHA256SUMS.txt" {
+            checksums_url = Some(url.to_string());
+        } else if cfg!(target_os = "windows") && name == want_updater {
+            updater_url = Some(url.to_string());
+        }
+    }
+
+    let (Some(asset_url), Some(checksums_url)) = (asset_url, checksums_url) else {
+        let _ = tx.send(UpdateEvent::Error(format!(
+            "Release {} is missing {} or SHA256SUMS.txt.",
+            tag, want_asset
+        )));
+        return;
+    };
+
+    if let Err(err) = validate_https_url(&asset_url)
+        .and_then(|_| validate_https_url(&checksums_url))
+        .and_then(|_| {
+            if let Some(ref u) = updater_url {
+                validate_https_url(u)
+            } else {
+                Ok(())
+            }
+        })
+    {
+        let _ = tx.send(UpdateEvent::Error(err));
+        return;
+    }
+
+    let body = json.get("body").and_then(|v| v.as_str()).unwrap_or("");
+    let version = tag.trim_start_matches(['v', 'V']).to_string();
+    let _ = tx.send(UpdateEvent::Available(ReleaseInfo {
+        version,
+        tag,
+        notes: compact_notes(body),
+        asset_name: want_asset.to_string(),
+        asset_url,
+        checksums_url,
+        updater_url,
+    }));
+}
+
+fn parse_expected_sha256(checksums: &str, filename: &str) -> Option<String> {
+    for line in checksums.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let hash = parts.next()?;
+        let name = parts.next()?.trim_start_matches('*');
+        if name == filename && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn download_verified_file(
+    agent: &ureq::Agent,
+    ua: &str,
+    url: &str,
+    dest: &Path,
+    expected_sha256: &str,
+    progress_tx: Option<&Sender<UpdateEvent>>,
+) -> Result<(), String> {
+    validate_https_url(url)?;
+    let resp = agent
+        .get(url)
+        .set("User-Agent", ua)
+        .call()
+        .map_err(|e| format!("Download failed: {}", e))?;
+
+    let final_url = resp.get_url().to_string();
+    validate_https_url(&final_url)?;
+
+    let content_len = resp
+        .header("Content-Length")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    if content_len > MAX_ASSET_BYTES {
+        return Err("Update file exceeds size limit.".into());
+    }
+
+    let mut reader = resp.into_reader();
+    let mut file = File::create(dest).map_err(|e| format!("Cannot create staging file: {}", e))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; STREAM_BUF_SIZE];
+    let mut downloaded = 0u64;
+    let mut last_emit = Instant::now();
+
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Download interrupted: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        downloaded = downloaded.saturating_add(n as u64);
+        if downloaded > MAX_ASSET_BYTES {
+            let _ = fs::remove_file(dest);
+            return Err("Update file exceeds size limit.".into());
+        }
+        file.write_all(&buf[..n])
+            .map_err(|e| format!("Write error: {}", e))?;
+        hasher.update(&buf[..n]);
+
+        if let Some(tx) = progress_tx {
+            if content_len > 0 && last_emit.elapsed() >= Duration::from_millis(80) {
+                let pct = (downloaded as f32 / content_len as f32).clamp(0.0, 0.99);
+                let _ = tx.send(UpdateEvent::DownloadProgress(pct));
+                last_emit = Instant::now();
+            }
+        }
+    }
+
+    file.flush()
+        .map_err(|e| format!("Flush error: {}", e))?;
+    drop(file);
+
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
+    if !constant_time_eq(actual.as_bytes(), expected_sha256.to_ascii_lowercase().as_bytes()) {
+        let _ = fs::remove_file(dest);
+        return Err("Checksum verification failed. Update aborted.".into());
+    }
+
+    if let Some(tx) = progress_tx {
+        let _ = tx.send(UpdateEvent::DownloadProgress(1.0));
+    }
+    Ok(())
+}
+
+fn target_install_path(current_exe: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(bundle) = current_exe
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+        {
+            if bundle.extension().and_then(|e| e.to_str()) == Some("app") {
+                return bundle.to_path_buf();
+            }
+        }
+    }
+    current_exe.to_path_buf()
+}
+
+pub fn download_and_launch_updater(
+    info: ReleaseInfo,
+    exit_token: String,
+    tx: Sender<UpdateEvent>,
+) {
+    let _ = tx.send(UpdateEvent::DownloadProgress(0.0));
+    let data_dir = match storage::directory() {
+        Ok(d) => d,
+        Err(e) => {
+            let _ = tx.send(UpdateEvent::Error(e));
+            return;
+        }
+    };
+
+    let staging_dir = data_dir.join("update-staging");
+    let _ = fs::remove_dir_all(&staging_dir);
+    if let Err(e) = fs::create_dir_all(&staging_dir) {
+        let _ = tx.send(UpdateEvent::Error(format!(
+            "Cannot create staging directory: {}",
+            e
+        )));
+        return;
+    }
+
+    let agent = build_agent();
+    let ua = format!("NeTracker/{}", env!("CARGO_PKG_VERSION"));
+
+    let checksums = match agent
+        .get(&info.checksums_url)
+        .set("User-Agent", &ua)
+        .call()
+    {
+        Ok(resp) => {
+            let mut text = String::new();
+            let mut limited = resp.into_reader().take(MAX_CHECKSUMS_BYTES);
+            if let Err(e) = limited.read_to_string(&mut text) {
+                let _ = fs::remove_dir_all(&staging_dir);
+                let _ = tx.send(UpdateEvent::Error(format!(
+                    "Failed to read SHA256SUMS.txt: {}",
+                    e
+                )));
+                return;
+            }
+            text
+        }
+        Err(e) => {
+            let _ = fs::remove_dir_all(&staging_dir);
+            let _ = tx.send(UpdateEvent::Error(format!(
+                "Failed to fetch SHA256SUMS.txt: {}",
+                e
+            )));
+            return;
+        }
+    };
+
+    let Some(expected_hash) = parse_expected_sha256(&checksums, &info.asset_name) else {
+        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = tx.send(UpdateEvent::Error(format!(
+            "SHA-256 entry missing for {}.",
+            info.asset_name
+        )));
+        return;
+    };
+
+    let staged_path = staging_dir.join(&info.asset_name);
+    if let Err(e) = download_verified_file(
+        &agent,
+        &ua,
+        &info.asset_url,
+        &staged_path,
+        &expected_hash,
+        Some(&tx),
+    ) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = tx.send(UpdateEvent::Error(e));
+        return;
+    }
+
+    let current_exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&staging_dir);
+            let _ = tx.send(UpdateEvent::Error(format!(
+                "Cannot locate current executable: {}",
+                e
+            )));
+            return;
+        }
+    };
+
+    let updater_dir = data_dir.join("updater");
+    if let Err(e) = fs::create_dir_all(&updater_dir) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = tx.send(UpdateEvent::Error(format!(
+            "Cannot create updater directory: {}",
+            e
+        )));
+        return;
+    }
+
+    let updater_path = updater_dir.join(updater_bin_name());
+    let sibling_updater = current_exe
+        .parent()
+        .map(|dir| dir.join(updater_bin_name()));
+
+    if let Some(src) = sibling_updater.filter(|p| p.is_file()) {
+        if let Err(e) = fs::copy(&src, &updater_path) {
+            let _ = fs::remove_dir_all(&staging_dir);
+            let _ = tx.send(UpdateEvent::Error(format!(
+                "Failed to prepare updater: {}",
+                e
+            )));
+            return;
+        }
+    } else if !updater_path.is_file() {
+        #[cfg(target_os = "windows")]
+        {
+            let Some(ref u_url) = info.updater_url else {
+                let _ = fs::remove_dir_all(&staging_dir);
+                let _ = tx.send(UpdateEvent::Error(
+                    "Release is missing standalone updater executable.".into(),
+                ));
+                return;
+            };
+            let Some(u_hash) = parse_expected_sha256(&checksums, updater_asset_name()) else {
+                let _ = fs::remove_dir_all(&staging_dir);
+                let _ = tx.send(UpdateEvent::Error(
+                    "SHA-256 entry missing for updater executable.".into(),
+                ));
+                return;
+            };
+            if let Err(e) = download_verified_file(&agent, &ua, u_url, &updater_path, &u_hash, None)
+            {
+                let _ = fs::remove_dir_all(&staging_dir);
+                let _ = tx.send(UpdateEvent::Error(e));
+                return;
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = fs::remove_dir_all(&staging_dir);
+            let _ = tx.send(UpdateEvent::Error(
+                "Standalone updater binary not found alongside NeTracker.".into(),
+            ));
+            return;
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&updater_path, fs::Permissions::from_mode(0o755));
+    }
+
+    let _ = tx.send(UpdateEvent::Installing);
+
+    let target = target_install_path(&current_exe);
+    let mut cmd = Command::new(&updater_path);
+    cmd.args([
+        "--pid",
+        &std::process::id().to_string(),
+        "--target",
+        &target.to_string_lossy(),
+        "--staged",
+        &staged_path.to_string_lossy(),
+        "--sha256",
+        &expected_hash,
+        "--staging-dir",
+        &staging_dir.to_string_lossy(),
+        "--token",
+        &exit_token,
+    ]);
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    if let Err(e) = cmd.spawn() {
+        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = tx.send(UpdateEvent::Error(format!(
+            "Failed to launch updater: {}",
+            e
+        )));
+    }
+}
+
+pub fn cleanup_old_binary() {
+    if let Ok(exe) = std::env::current_exe() {
+        let mut old = exe.as_os_str().to_os_string();
+        old.push(".old");
+        let old_path = PathBuf::from(old);
+        if old_path.is_file() {
+            let _ = fs::remove_file(old_path);
+        }
+    }
+}

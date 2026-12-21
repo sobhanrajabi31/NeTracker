@@ -190,15 +190,24 @@ jobs:
             "target/${{ matrix.target }}/release/netracker.exe" `
             "dist/Netracker-Windows-x64.exe"
 
+          Copy-Item `
+            "target/${{ matrix.target }}/release/netracker-updater.exe" `
+            "dist/Netracker-Updater-Windows-x64.exe"
+
           Copy-Item README.md dist/
           Copy-Item LICENSE dist/
 
           $hash = Get-FileHash `
             "dist/Netracker-Windows-x64.exe" `
             -Algorithm SHA256
+          $hashUpdater = Get-FileHash `
+            "dist/Netracker-Updater-Windows-x64.exe" `
+            -Algorithm SHA256
 
-          "$($hash.Hash)  Netracker-Windows-x64.exe" |
-            Set-Content "dist/SHA256.txt"
+          @(
+            "$($hash.Hash)  Netracker-Windows-x64.exe",
+            "$($hashUpdater.Hash)  Netracker-Updater-Windows-x64.exe"
+          ) | Set-Content "dist/SHA256.txt"
 
       - name: Package Linux
         if: runner.os == 'Linux'
@@ -211,8 +220,11 @@ jobs:
           cp \
             "target/${{ matrix.target }}/release/netracker" \
             package/netracker
+          cp \
+            "target/${{ matrix.target }}/release/netracker-updater" \
+            package/netracker-updater
 
-          chmod +x package/netracker
+          chmod +x package/netracker package/netracker-updater
 
           cp README.md LICENSE package/
           cp icons/icon.png package/
@@ -244,12 +256,15 @@ jobs:
           cp \
             "target/${{ matrix.target }}/release/netracker" \
             "$APP/Contents/MacOS/Netracker"
+          cp \
+            "target/${{ matrix.target }}/release/netracker-updater" \
+            "$APP/Contents/MacOS/netracker-updater"
 
           cp \
             icons/icon.icns \
             "$APP/Contents/Resources/icon.icns"
 
-          chmod +x "$APP/Contents/MacOS/Netracker"
+          chmod +x "$APP/Contents/MacOS/Netracker" "$APP/Contents/MacOS/netracker-updater"
 
           cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -282,7 +297,7 @@ jobs:
 
           plutil -lint "$APP/Contents/Info.plist"
 
-          codesign --force --sign - "$APP"
+          codesign --force --deep --sign - "$APP"
 
           ditto -c -k --keepParent \
             "$APP" \
@@ -356,6 +371,7 @@ jobs:
 
           mkdir -p release-assets
           cp artifacts/Netracker-Windows-x64/Netracker-Windows-x64.exe release-assets/
+          cp artifacts/Netracker-Windows-x64/Netracker-Updater-Windows-x64.exe release-assets/
           cp artifacts/Netracker-Linux-x64/Netracker-Linux-x64.tar.gz release-assets/
           cp artifacts/Netracker-macOS-ARM64/Netracker-macOS-ARM64.zip release-assets/
           cp artifacts/Netracker-macOS-Intel/Netracker-macOS-Intel.zip release-assets/

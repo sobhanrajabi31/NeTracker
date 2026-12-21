@@ -2,6 +2,13 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.10] - 2026-12-21
+
+- **Auto-updater (`src/updater.rs`, `src/bin/netracker_updater.rs`, `Cargo.toml`):** Cross-platform HTTPS update checker (`ureq` + rustls) with strict host allowlisting, 64 KB single-pass streaming download with `SHA256SUMS.txt` constant-time verification, automatic staging cleanup via RAII guard, and standalone `netracker-updater` binary that atomically replaces the app with rollback on failure.
+- **Graceful `exit_for_update` handoff (`src/single_instance.rs`, `src/main.rs`):** Per-process 128-bit loopback token lets the updater ask NeTracker to save state, release WFP/ETW handles, and exit cleanly before file replacement.
+- **About & startup update UI (`ui/app.slint`, `build.rs`, `src/main.rs`):** Embed short Git commit hash next to the version in About (`v0.3.10 (<sha>)`), add animated `Check for updates` / `Install` / progress / error states inline in About, and show a tray-aware startup update modal only when the window is visible.
+- **CI packaging (`.github/workflows/build.yml`):** Bundle `netracker-updater` in Linux/macOS archives, upload `Netracker-Updater-Windows-x64.exe` alongside `Netracker-Windows-x64.exe`, and include all binaries in `SHA256SUMS.txt`.
+
 ## [0.3.9] - 2026-12-21
 
 - **Single instance (`src/single_instance.rs`, `src/main.rs`):** Bind loopback `127.0.0.1:47391` on startup so launching NeTracker again signals the running instance to show and focus its window (even when minimized or in the system tray) and exits immediately.

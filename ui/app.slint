@@ -446,7 +446,14 @@ export component AppWindow inherits Window {
     in-out property <bool> running: false;
     in-out property <string> date-text: "";
     in-out property <string> since-text: "Starting monitor...";
-    in-out property <string> version-text: "v0.3.4";
+    in-out property <string> version-text: "v0.3.10";
+    in-out property <string> about-version-text: "v0.3.10";
+    in-out property <int> update-status: 0; // 0=idle, 1=checking, 2=up-to-date, 3=available, 4=downloading, 5=installing, 6=error
+    in-out property <string> update-latest-version: "";
+    in-out property <string> update-notes: "";
+    in-out property <float> update-progress: 0.0;
+    in-out property <string> update-error: "";
+    in-out property <bool> update-modal-open: false;
     in-out property <string> backend-text: "Windows ETW";
     in-out property <string> data-folder-text: "";
     in-out property <string> repo-url: "https://github.com/sobhanrajabi31/NeTracker";
@@ -503,6 +510,9 @@ export component AppWindow inherits Window {
     callback chart-resized();
     callback open-url(string);
     callback open-data-folder();
+    callback check-for-updates();
+    callback install-update();
+    callback dismiss-update-modal();
     callback toggle-focus(bool);
     callback focus-add-exe();
     callback focus-remove(int);
@@ -2182,7 +2192,7 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     alignment: space-between;
                                     Text { text: "App version"; color: c-text; font-size: 13px; vertical-alignment: center; }
-                                    Text { text: version-text; color: c-muted; font-size: 13px; vertical-alignment: center; }
+                                    Text { text: about-version-text; color: c-muted; font-size: 13px; vertical-alignment: center; }
                                 }
 
                                 Rectangle { height: 1px; background: c-line; }
@@ -2197,16 +2207,167 @@ export component AppWindow inherits Window {
                                 Rectangle { height: 1px; background: c-line; }
 
                                 // Check for updates
-                                HorizontalLayout {
-                                    alignment: space-between;
-                                    Text { text: "Check for updates"; color: c-text; font-size: 13px; vertical-alignment: center; }
-                                    ActionButton {
-                                        label: "Check for updates";
-                                        bg-color: c-bg;
-                                        bg-hover: c-raised;
-                                        border-clr: c-line;
-                                        text-clr: c-text;
-                                        clicked => { root.open-url(root.repo-url + "/releases"); }
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        spacing: 10px;
+                                        Text { text: "Updates"; color: c-text; font-size: 13px; vertical-alignment: center; }
+
+                                        if update-status == 0: ActionButton {
+                                            label: "Check for updates";
+                                            bg-color: c-bg;
+                                            bg-hover: c-raised;
+                                            border-clr: c-line;
+                                            text-clr: c-text;
+                                            clicked => { root.check-for-updates(); }
+                                        }
+
+                                        if update-status == 1: Rectangle {
+                                            height: 30px;
+                                            border-radius: 8px;
+                                            background: c-bg;
+                                            border-width: 1px;
+                                            border-color: c-line;
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 12px;
+                                                spacing: 8px;
+                                                Rectangle {
+                                                    width: 34px;
+                                                    height: 4px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    border-radius: 2px;
+                                                    background: c-line;
+                                                    clip: true;
+                                                    Rectangle {
+                                                        x: -14px + (parent.width + 14px) * (Math.mod(animation-tick() / 1ms, 1100) / 1100.0);
+                                                        y: 0px;
+                                                        width: 14px;
+                                                        height: parent.height;
+                                                        border-radius: 2px;
+                                                        background: c-green;
+                                                    }
+                                                }
+                                                Text {
+                                                    text: "Checking...";
+                                                    color: c-muted;
+                                                    font-size: 12px;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+
+                                        if update-status == 2: HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: "Up to date";
+                                                color: c-green;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                            ActionButton {
+                                                label: "Check again";
+                                                bg-color: c-bg;
+                                                bg-hover: c-raised;
+                                                border-clr: c-line;
+                                                text-clr: c-text;
+                                                clicked => { root.check-for-updates(); }
+                                            }
+                                        }
+
+                                        if update-status == 3: HorizontalLayout {
+                                            spacing: 8px;
+                                            Rectangle {
+                                                height: 26px;
+                                                y: (parent.height - self.height) / 2;
+                                                border-radius: 13px;
+                                                background: dark-mode ? #11241E : #E6F5EF;
+                                                border-width: 1px;
+                                                border-color: c-green;
+                                                HorizontalLayout {
+                                                    padding-left: 10px;
+                                                    padding-right: 10px;
+                                                    Text {
+                                                        text: update-latest-version;
+                                                        color: c-green;
+                                                        font-size: 11px;
+                                                        font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                            ActionButton {
+                                                label: "Install";
+                                                bg-color: c-green;
+                                                bg-hover: c-green;
+                                                border-clr: c-green;
+                                                text-clr: c-on-accent;
+                                                clicked => { root.install-update(); }
+                                            }
+                                        }
+
+                                        if update-status == 4: HorizontalLayout {
+                                            spacing: 8px;
+                                            Rectangle {
+                                                width: 100px;
+                                                height: 6px;
+                                                y: (parent.height - self.height) / 2;
+                                                border-radius: 3px;
+                                                background: c-line;
+                                                clip: true;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    height: parent.height;
+                                                    width: parent.width * min(max(update-progress, 0.0), 1.0);
+                                                    background: c-green;
+                                                    animate width { duration: 120ms; easing: ease-out; }
+                                                }
+                                            }
+                                            Text {
+                                                text: Math.round(update-progress * 100) + "%";
+                                                color: c-muted;
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        if update-status == 5: Rectangle {
+                                            height: 30px;
+                                            border-radius: 8px;
+                                            background: c-bg;
+                                            border-width: 1px;
+                                            border-color: c-green;
+                                            HorizontalLayout {
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+                                                Text {
+                                                    text: "Installing...";
+                                                    color: c-green;
+                                                    font-size: 12px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+
+                                        if update-status == 6: ActionButton {
+                                            label: "Retry";
+                                            bg-color: c-bg;
+                                            bg-hover: c-raised;
+                                            border-clr: c-danger;
+                                            text-clr: c-danger;
+                                            clicked => { root.check-for-updates(); }
+                                        }
+                                    }
+
+                                    if update-status == 6 && update-error != "": Text {
+                                        text: update-error;
+                                        color: c-danger;
+                                        font-size: 11px;
+                                        wrap: word-wrap;
                                     }
                                 }
 
@@ -2361,6 +2522,133 @@ export component AppWindow inherits Window {
             font-weight: 500;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+    }
+
+    // Update available modal overlay
+    if update-modal-open: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000080;
+
+        TouchArea {}
+
+        Rectangle {
+            width: min(380px, root.width - 36px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            height: modal-layout.preferred-height;
+            border-radius: 16px;
+            background: c-surface;
+            border-width: 1px;
+            border-color: c-line;
+
+            modal-layout := VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    BrandLogo {
+                        width: 40px;
+                        height: 40px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        alignment: center;
+                        Text {
+                            text: "Update available";
+                            color: c-text;
+                            font-size: 16px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: version-text + "  →  " + update-latest-version;
+                            color: c-green;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                    }
+                }
+
+                if update-notes != "": Rectangle {
+                    border-radius: 10px;
+                    background: c-bg;
+                    border-width: 1px;
+                    border-color: c-line;
+                    VerticalLayout {
+                        padding: 12px;
+                        Text {
+                            text: update-notes;
+                            color: c-muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if update-status == 4: VerticalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: c-line;
+                        clip: true;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: parent.height;
+                            width: parent.width * min(max(update-progress, 0.0), 1.0);
+                            background: c-green;
+                            animate width { duration: 120ms; easing: ease-out; }
+                        }
+                    }
+                    Text {
+                        text: "Downloading update... " + Math.round(update-progress * 100) + "%";
+                        color: c-muted;
+                        font-size: 11px;
+                    }
+                }
+
+                if update-status == 5: Text {
+                    text: "Verifying and installing update...";
+                    color: c-green;
+                    font-size: 12px;
+                    font-weight: 500;
+                }
+
+                if update-status == 6 && update-error != "": Text {
+                    text: update-error;
+                    color: c-danger;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    if update-status != 5: ActionButton {
+                        label: "Later";
+                        bg-color: c-bg;
+                        bg-hover: c-raised;
+                        border-clr: c-line;
+                        text-clr: c-text;
+                        clicked => { root.dismiss-update-modal(); }
+                    }
+                    if update-status != 4 && update-status != 5: ActionButton {
+                        label: update-status == 6 ? "Retry install" : "Install update";
+                        bg-color: c-green;
+                        bg-hover: c-green;
+                        border-clr: c-green;
+                        text-clr: c-on-accent;
+                        clicked => { root.install-update(); }
+                    }
+                }
+            }
         }
     }
 

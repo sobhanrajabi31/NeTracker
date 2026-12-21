@@ -1,6 +1,25 @@
 fn main() {
     slint_build::compile("ui/app.slint").expect("Failed to compile Slint UI");
 
+    let git_sha = std::env::var("GITHUB_SHA")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().chars().take(7).collect::<String>())
+        .or_else(|| {
+            std::process::Command::new("git")
+                .args(["rev-parse", "--short=7", "HEAD"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "unknown".to_string());
+    println!("cargo:rustc-env=NETRACKER_GIT_SHA={}", git_sha);
+    if std::path::Path::new(".git/HEAD").exists() {
+        println!("cargo:rerun-if-changed=.git/HEAD");
+    }
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=native/windows.cpp");
         println!("cargo:rerun-if-changed=native/focus_windows.cpp");

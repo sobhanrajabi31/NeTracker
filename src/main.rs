@@ -12,6 +12,7 @@ mod platform;
 mod single_instance;
 mod storage;
 mod tray;
+mod updater;
 
 use config::Config;
 use engine::{Engine, Snapshot};
@@ -24,6 +25,7 @@ use std::{
     cell::RefCell,
     process::Command,
     rc::Rc,
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -43,8 +45,15 @@ struct UiState {
     tray: Option<tray::TrayController>,
     single_instance: single_instance::SingleInstanceServer,
     focus: focus::FocusController,
+    window_visible: bool,
+    update_rx: Option<mpsc::Receiver<updater::UpdateEvent>>,
+    available_release: Option<updater::ReleaseInfo>,
+    is_startup_check: bool,
+    pending_update_modal: bool,
+    update_modal_dismissed: bool,
     refresh_timer: Timer,
     tray_timer: Timer,
+    startup_update_timer: Timer,
     toast_timer: Timer,
 }
 
@@ -230,6 +239,9 @@ fn update_ui(ui: &AppWindow, state: &mut UiState) {
         },
     );
     ui.set_version_text(format!("v{}", env!("CARGO_PKG_VERSION")).into());
+    ui.set_about_version_text(
+        format!("v{} ({})", env!("CARGO_PKG_VERSION"), env!("NETRACKER_GIT_SHA")).into(),
+    );
 
     let err = s
         .error
@@ -400,7 +412,7 @@ fn apply_linux_min_size(ui: &AppWindow) {
     });
 }
 
-fn show_and_focus(ui: &AppWindow) {
+fn show_and_focus(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         ui.window().with_winit_window(|w| {
@@ -422,6 +434,20 @@ fn show_and_focus(ui: &AppWindow) {
             w.focus_window();
         });
     }
+
+    let mut s = state_rc.borrow_mut();
+    s.window_visible = true;
+    if s.pending_update_modal && !s.update_modal_dismissed && s.available_release.is_some() {
+        s.pending_update_modal = false;
+        ui.set_update_modal_open(true);
+    }
+}
+
+fn spawn_update_check(state: &mut UiState, is_startup: bool) {
+    let (tx, rx) = mpsc::channel();
+    state.update_rx = Some(rx);
+    state.is_startup_check = is_startup;
+    std::thread::spawn(move || updater::check_for_updates(tx));
 }
 
 fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
@@ -432,18 +458,80 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
         Duration::from_millis(150),
         move || {
             if let Some(ui) = weak.upgrade() {
-                let (actions, wake) = {
+                let (actions, instance_event, update_events) = {
                     let s = st.borrow();
                     let actions = s.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
-                    let wake = s.single_instance.poll_show();
-                    (actions, wake)
+                    let instance_event = s.single_instance.poll();
+                    let mut updates = Vec::new();
+                    if let Some(ref rx) = s.update_rx {
+                        while let Ok(ev) = rx.try_recv() {
+                            updates.push(ev);
+                        }
+                    }
+                    (actions, instance_event, updates)
                 };
-                if wake {
-                    show_and_focus(&ui);
+
+                for ev in update_events {
+                    match ev {
+                        updater::UpdateEvent::Checking => {
+                            if !st.borrow().is_startup_check {
+                                ui.set_update_status(1);
+                                ui.set_update_error("".into());
+                            }
+                        }
+                        updater::UpdateEvent::UpToDate => {
+                            let is_startup = st.borrow().is_startup_check;
+                            st.borrow_mut().is_startup_check = false;
+                            if !is_startup {
+                                ui.set_update_status(2);
+                            }
+                        }
+                        updater::UpdateEvent::Available(info) => {
+                            ui.set_update_latest_version(format!("v{}", info.version).into());
+                            ui.set_update_notes(info.notes.clone().into());
+                            ui.set_update_status(3);
+                            let mut s = st.borrow_mut();
+                            let was_startup = s.is_startup_check;
+                            s.is_startup_check = false;
+                            s.available_release = Some(info);
+                            if was_startup && !s.update_modal_dismissed {
+                                if s.window_visible {
+                                    ui.set_update_modal_open(true);
+                                } else {
+                                    s.pending_update_modal = true;
+                                }
+                            }
+                        }
+                        updater::UpdateEvent::DownloadProgress(p) => {
+                            ui.set_update_status(4);
+                            ui.set_update_progress(p);
+                        }
+                        updater::UpdateEvent::Installing => {
+                            ui.set_update_status(5);
+                        }
+                        updater::UpdateEvent::Error(err) => {
+                            let is_startup = st.borrow().is_startup_check;
+                            st.borrow_mut().is_startup_check = false;
+                            if !is_startup {
+                                ui.set_update_error(err.into());
+                                ui.set_update_status(6);
+                            }
+                        }
+                    }
+                }
+
+                if let Some(ev) = instance_event {
+                    match ev {
+                        single_instance::InstanceEvent::Show => show_and_focus(&ui, &st),
+                        single_instance::InstanceEvent::ExitForUpdate => {
+                            save_window_state(&ui, &mut st.borrow_mut());
+                            let _ = slint::quit_event_loop();
+                        }
+                    }
                 }
                 for action in actions {
                     match action {
-                        tray::TrayAction::Open => show_and_focus(&ui),
+                        tray::TrayAction::Open => show_and_focus(&ui, &st),
                         tray::TrayAction::Quit => {
                             save_window_state(&ui, &mut st.borrow_mut());
                             let _ = slint::quit_event_loop();
@@ -456,6 +544,16 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--exit-for-update") {
+        if let Some(token) = args.get(pos + 1) {
+            let _ = single_instance::send_exit_for_update(token);
+        }
+        return Ok(());
+    }
+
+    updater::cleanup_old_binary();
+
     let instance_server = match single_instance::acquire() {
         single_instance::InstanceLock::Primary(server) => server,
         single_instance::InstanceLock::Secondary => return Ok(()),
@@ -535,8 +633,15 @@ fn main() -> Result<(), slint::PlatformError> {
         tray: tray_controller,
         single_instance: instance_server,
         focus: focus::FocusController::new(),
+        window_visible: !hide_at_start,
+        update_rx: None,
+        available_release: None,
+        is_startup_check: false,
+        pending_update_modal: false,
+        update_modal_dismissed: false,
         refresh_timer: Timer::default(),
         tray_timer: Timer::default(),
+        startup_update_timer: Timer::default(),
         toast_timer: Timer::default(),
     }));
 
@@ -545,6 +650,18 @@ fn main() -> Result<(), slint::PlatformError> {
     update_ui(&ui, &mut state.borrow_mut());
     start_refresh_timer(&ui, &state);
     start_tray_timer(&ui, &state);
+
+    // Silent startup update check (modal only shown when GUI is visible)
+    {
+        let st = Rc::clone(&state);
+        state.borrow().startup_update_timer.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(1500),
+            move || {
+                spawn_update_check(&mut st.borrow_mut(), true);
+            },
+        );
+    }
 
     // Toggle theme (instant save)
     {
@@ -929,6 +1046,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.config.close_to_tray && s.tray_available
                 };
                 if hide {
+                    st.borrow_mut().window_visible = false;
                     let _ = ui.hide();
                 } else {
                     let _ = slint::quit_event_loop();
@@ -1069,6 +1187,54 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_open_data_folder(|| {
             if let Ok(dir) = storage::directory() {
                 open_path_or_url(&dir.to_string_lossy());
+            }
+        });
+    }
+
+    // Auto-updater: check for updates
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_check_for_updates(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_update_status(1);
+                ui.set_update_error("".into());
+                spawn_update_check(&mut st.borrow_mut(), false);
+            }
+        });
+    }
+
+    // Auto-updater: download & install update
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_install_update(move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                if let Some(info) = s.available_release.clone() {
+                    let token = s.single_instance.exit_token().to_string();
+                    let (tx, rx) = mpsc::channel();
+                    s.update_rx = Some(rx);
+                    s.is_startup_check = false;
+                    ui.set_update_error("".into());
+                    ui.set_update_progress(0.0);
+                    ui.set_update_status(4);
+                    std::thread::spawn(move || updater::download_and_launch_updater(info, token, tx));
+                }
+            }
+        });
+    }
+
+    // Auto-updater: dismiss modal
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_dismiss_update_modal(move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                s.update_modal_dismissed = true;
+                s.pending_update_modal = false;
+                ui.set_update_modal_open(false);
             }
         });
     }
