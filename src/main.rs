@@ -389,8 +389,19 @@ fn sync_settings_props(ui: &AppWindow, state: &UiState) {
     ui.set_prefer_x11(state.config.prefer_x11);
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+fn apply_linux_min_size(ui: &AppWindow) {
+    ui.window().with_winit_window(|w| {
+        w.set_min_inner_size(Some(
+            i_slint_backend_winit::winit::dpi::LogicalSize::new(420.0_f64, 640.0_f64),
+        ));
+    });
+}
+
 fn show_and_focus(ui: &AppWindow) {
     let _ = ui.show();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    apply_linux_min_size(ui);
     ui.window().set_minimized(false);
     ui.window().with_winit_window(|w| {
         w.focus_window();
@@ -1043,6 +1054,19 @@ fn main() -> Result<(), slint::PlatformError> {
 
     if !hide_at_start {
         ui.show()?;
+        #[cfg(all(unix, not(target_os = "macos")))]
+        apply_linux_min_size(&ui);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let _linux_min_timer = {
+            let weak = ui.as_weak();
+            let t = Timer::default();
+            t.start(TimerMode::SingleShot, Duration::from_millis(80), move || {
+                if let Some(ui) = weak.upgrade() {
+                    apply_linux_min_size(&ui);
+                }
+            });
+            t
+        };
     }
     slint::run_event_loop_until_quit()?;
     state.borrow_mut().focus.disable();
