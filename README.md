@@ -70,8 +70,6 @@ Categories=Network;System;Monitor;
 EOF
 ```
 
-If Wayland shows rendering issues, launch via XWayland: `WINIT_UNIX_BACKEND=x11 ~/.local/share/netracker/netracker`.
-
 ### macOS (Apple Silicon & Intel)
 
 Download `Netracker-macOS-ARM64.zip` (M-series) or `Netracker-macOS-Intel.zip`, then move the app bundle and clear the Gatekeeper quarantine flag (builds are ad-hoc signed, not notarized):
