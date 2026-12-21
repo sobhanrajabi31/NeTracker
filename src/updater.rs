@@ -150,7 +150,16 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
         }
     };
 
-    let json: serde_json::Value = match resp.into_json() {
+    let mut raw_body = String::new();
+    if let Err(e) = resp
+        .into_reader()
+        .take(MAX_CHECKSUMS_BYTES)
+        .read_to_string(&mut raw_body)
+    {
+        let _ = tx.send(UpdateEvent::Error(format!("Failed to read release data: {}", e)));
+        return;
+    }
+    let json: serde_json::Value = match serde_json::from_str(&raw_body) {
         Ok(v) => v,
         Err(e) => {
             let _ = tx.send(UpdateEvent::Error(format!("Invalid release data: {}", e)));

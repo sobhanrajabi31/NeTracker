@@ -30,6 +30,7 @@ impl Drop for CleanupGuard {
 }
 
 struct Args {
+    #[allow(dead_code)]
     pid: u32,
     target: PathBuf,
     staged: PathBuf,
