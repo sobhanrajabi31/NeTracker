@@ -184,30 +184,30 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist
+          New-Item -ItemType Directory -Force package, dist
 
           Copy-Item `
             "target/${{ matrix.target }}/release/netracker.exe" `
-            "dist/Netracker-Windows-x64.exe"
+            "package/Netracker.exe"
 
           Copy-Item `
             "target/${{ matrix.target }}/release/netracker-updater.exe" `
-            "dist/Netracker-Updater-Windows-x64.exe"
+            "package/netracker-updater.exe"
 
-          Copy-Item README.md dist/
-          Copy-Item LICENSE dist/
+          Copy-Item README.md package/
+          Copy-Item LICENSE package/
+
+          Compress-Archive `
+            -Path "package/*" `
+            -DestinationPath "dist/Netracker-Windows-x64.zip" `
+            -Force
 
           $hash = Get-FileHash `
-            "dist/Netracker-Windows-x64.exe" `
-            -Algorithm SHA256
-          $hashUpdater = Get-FileHash `
-            "dist/Netracker-Updater-Windows-x64.exe" `
+            "dist/Netracker-Windows-x64.zip" `
             -Algorithm SHA256
 
-          @(
-            "$($hash.Hash)  Netracker-Windows-x64.exe",
-            "$($hashUpdater.Hash)  Netracker-Updater-Windows-x64.exe"
-          ) | Set-Content "dist/SHA256.txt"
+          "$($hash.Hash)  Netracker-Windows-x64.zip" |
+            Set-Content "dist/SHA256.txt"
 
       - name: Package Linux
         if: runner.os == 'Linux'
@@ -370,8 +370,7 @@ jobs:
           set -euo pipefail
 
           mkdir -p release-assets
-          cp artifacts/Netracker-Windows-x64/Netracker-Windows-x64.exe release-assets/
-          cp artifacts/Netracker-Windows-x64/Netracker-Updater-Windows-x64.exe release-assets/
+          cp artifacts/Netracker-Windows-x64/Netracker-Windows-x64.zip release-assets/
           cp artifacts/Netracker-Linux-x64/Netracker-Linux-x64.tar.gz release-assets/
           cp artifacts/Netracker-macOS-ARM64/Netracker-macOS-ARM64.zip release-assets/
           cp artifacts/Netracker-macOS-Intel/Netracker-macOS-Intel.zip release-assets/

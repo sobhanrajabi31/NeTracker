@@ -28,7 +28,6 @@ pub struct ReleaseInfo {
     pub asset_name: String,
     pub asset_url: String,
     pub checksums_url: String,
-    pub updater_url: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -43,7 +42,7 @@ pub enum UpdateEvent {
 
 pub fn expected_asset_name() -> &'static str {
     if cfg!(target_os = "windows") {
-        "Netracker-Windows-x64.exe"
+        "Netracker-Windows-x64.zip"
     } else if cfg!(target_os = "macos") {
         if cfg!(target_arch = "aarch64") {
             "Netracker-macOS-ARM64.zip"
@@ -53,10 +52,6 @@ pub fn expected_asset_name() -> &'static str {
     } else {
         "Netracker-Linux-x64.tar.gz"
     }
-}
-
-fn updater_asset_name() -> &'static str {
-    "Netracker-Updater-Windows-x64.exe"
 }
 
 fn updater_bin_name() -> &'static str {
@@ -199,10 +194,8 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
     };
 
     let want_asset = expected_asset_name();
-    let want_updater = updater_asset_name();
     let mut asset_url: Option<String> = None;
     let mut checksums_url: Option<String> = None;
-    let mut updater_url: Option<String> = None;
 
     for item in assets {
         let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -214,8 +207,6 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
             asset_url = Some(url.to_string());
         } else if name == "SHA256SUMS.txt" {
             checksums_url = Some(url.to_string());
-        } else if cfg!(target_os = "windows") && name == want_updater {
-            updater_url = Some(url.to_string());
         }
     }
 
@@ -227,15 +218,7 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
         return;
     };
 
-    if let Err(err) = validate_https_url(&asset_url)
-        .and_then(|_| validate_https_url(&checksums_url))
-        .and_then(|_| {
-            if let Some(ref u) = updater_url {
-                validate_https_url(u)
-            } else {
-                Ok(())
-            }
-        })
+    if let Err(err) = validate_https_url(&asset_url).and_then(|_| validate_https_url(&checksums_url))
     {
         let _ = tx.send(UpdateEvent::Error(err));
         return;
@@ -250,7 +233,6 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
         asset_name: want_asset.to_string(),
         asset_url,
         checksums_url,
-        updater_url,
     }));
 }
 
@@ -479,37 +461,11 @@ pub fn download_and_launch_updater(
             return;
         }
     } else if !updater_path.is_file() {
-        #[cfg(target_os = "windows")]
-        {
-            let Some(ref u_url) = info.updater_url else {
-                let _ = fs::remove_dir_all(&staging_dir);
-                let _ = tx.send(UpdateEvent::Error(
-                    "Release is missing standalone updater executable.".into(),
-                ));
-                return;
-            };
-            let Some(u_hash) = parse_expected_sha256(&checksums, updater_asset_name()) else {
-                let _ = fs::remove_dir_all(&staging_dir);
-                let _ = tx.send(UpdateEvent::Error(
-                    "SHA-256 entry missing for updater executable.".into(),
-                ));
-                return;
-            };
-            if let Err(e) = download_verified_file(&agent, &ua, u_url, &updater_path, &u_hash, None)
-            {
-                let _ = fs::remove_dir_all(&staging_dir);
-                let _ = tx.send(UpdateEvent::Error(e));
-                return;
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = fs::remove_dir_all(&staging_dir);
-            let _ = tx.send(UpdateEvent::Error(
-                "Standalone updater binary not found alongside NeTracker.".into(),
-            ));
-            return;
-        }
+        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = tx.send(UpdateEvent::Error(
+            "Standalone updater binary not found alongside NeTracker.".into(),
+        ));
+        return;
     }
 
     #[cfg(unix)]
@@ -523,6 +479,7 @@ pub fn download_and_launch_updater(
     let target = target_install_path(&current_exe);
     let mut cmd = Command::new(&updater_path);
     cmd.args([
+        "--silent",
         "--pid",
         &std::process::id().to_string(),
         "--target",
@@ -560,6 +517,19 @@ pub fn cleanup_old_binary() {
         let old_path = PathBuf::from(old);
         if old_path.is_file() {
             let _ = fs::remove_file(old_path);
+        }
+    }
+}
+
+pub fn write_installed_version() {
+    if let Ok(dir) = storage::directory() {
+        let ver_path = dir.join("version.txt");
+        let current = env!("CARGO_PKG_VERSION");
+        let needs_write = fs::read_to_string(&ver_path)
+            .map(|s| s.trim() != current)
+            .unwrap_or(true);
+        if needs_write {
+            let _ = fs::write(&ver_path, current);
         }
     }
 }

@@ -1,12 +1,7 @@
-#![cfg_attr(
-    all(not(debug_assertions), target_os = "windows"),
-    windows_subsystem = "windows"
-)]
-
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::{self, IsTerminal, Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
     process::Command,
@@ -15,7 +10,25 @@ use std::{
 };
 
 const LOOPBACK_ADDR: &str = "127.0.0.1:47391";
+const API_LATEST_URL: &str = "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases/latest";
+const ALLOWED_HOSTS: &[&str] = &[
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024;
+const MAX_ASSET_BYTES: u64 = 100 * 1024 * 1024;
 const STREAM_BUF_SIZE: usize = 64 * 1024;
+
+// ANSI colors matching NeTracker's palette
+const C_RESET: &str = "\x1b[0m";
+const C_BOLD: &str = "\x1b[1m";
+const C_GREEN: &str = "\x1b[38;2;20;184;138m";
+const C_BLUE: &str = "\x1b[38;2;96;165;250m";
+const C_YELLOW: &str = "\x1b[38;2;245;158;11m";
+const C_RED: &str = "\x1b[38;2;239;68;68m";
+const C_MUTED: &str = "\x1b[38;2;148;163;184m";
 
 struct CleanupGuard {
     dir: PathBuf,
@@ -29,7 +42,7 @@ impl Drop for CleanupGuard {
     }
 }
 
-struct Args {
+struct SilentArgs {
     #[allow(dead_code)]
     pid: u32,
     target: PathBuf,
@@ -39,8 +52,7 @@ struct Args {
     token: String,
 }
 
-fn parse_args() -> Option<Args> {
-    let raw: Vec<String> = std::env::args().skip(1).collect();
+fn parse_silent_args(raw: &[String]) -> Option<SilentArgs> {
     let mut pid = None;
     let mut target = None;
     let mut staged = None;
@@ -49,20 +61,24 @@ fn parse_args() -> Option<Args> {
     let mut token = None;
 
     let mut i = 0;
-    while i + 1 < raw.len() {
+    while i < raw.len() {
         match raw[i].as_str() {
-            "--pid" => pid = raw[i + 1].parse().ok(),
-            "--target" => target = Some(PathBuf::from(&raw[i + 1])),
-            "--staged" => staged = Some(PathBuf::from(&raw[i + 1])),
-            "--sha256" => sha256 = Some(raw[i + 1].to_ascii_lowercase()),
-            "--staging-dir" => staging_dir = Some(PathBuf::from(&raw[i + 1])),
-            "--token" => token = Some(raw[i + 1].clone()),
+            "--silent" => {
+                i += 1;
+                continue;
+            }
+            "--pid" if i + 1 < raw.len() => pid = raw[i + 1].parse().ok(),
+            "--target" if i + 1 < raw.len() => target = Some(PathBuf::from(&raw[i + 1])),
+            "--staged" if i + 1 < raw.len() => staged = Some(PathBuf::from(&raw[i + 1])),
+            "--sha256" if i + 1 < raw.len() => sha256 = Some(raw[i + 1].to_ascii_lowercase()),
+            "--staging-dir" if i + 1 < raw.len() => staging_dir = Some(PathBuf::from(&raw[i + 1])),
+            "--token" if i + 1 < raw.len() => token = Some(raw[i + 1].clone()),
             _ => {}
         }
         i += 2;
     }
 
-    Some(Args {
+    Some(SilentArgs {
         pid: pid?,
         target: target?,
         staged: staged?,
@@ -118,18 +134,22 @@ fn request_graceful_exit(token: &str) {
     }
 }
 
+fn is_port_open() -> bool {
+    LOOPBACK_ADDR
+        .parse()
+        .ok()
+        .and_then(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(120)).ok())
+        .is_some()
+}
+
 #[cfg(unix)]
 fn wait_for_exit(pid: u32) {
     let start = Instant::now();
     let timeout = Duration::from_secs(15);
     while start.elapsed() < timeout {
-        let port_open = LOOPBACK_ADDR
-            .parse()
-            .ok()
-            .and_then(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(100)).ok())
-            .is_some();
+        let port_open = is_port_open();
         #[cfg(target_os = "linux")]
-        let proc_alive = Path::new(&format!("/proc/{}", pid)).exists();
+        let proc_alive = pid != 0 && Path::new(&format!("/proc/{}", pid)).exists();
         #[cfg(not(target_os = "linux"))]
         let proc_alive = {
             let _ = pid;
@@ -146,6 +166,53 @@ fn wait_for_exit(pid: u32) {
 
 #[cfg(target_os = "windows")]
 fn replace_windows(target: &Path, staged: &Path) -> Result<(), String> {
+    use zip::ZipArchive;
+
+    let target_dir = target
+        .parent()
+        .ok_or_else(|| "Invalid target directory.".to_string())?;
+    let tmp_app = target_dir.join(".Netracker.exe.new");
+    let tmp_updater = target_dir.join(".netracker-updater.exe.new");
+    let _ = fs::remove_file(&tmp_app);
+    let _ = fs::remove_file(&tmp_updater);
+
+    let file = File::open(staged).map_err(|e| format!("Cannot open zip archive: {}", e))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {}", e))?;
+    let mut found_app = false;
+
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("Corrupt zip entry: {}", e))?;
+        let Some(rel) = entry.enclosed_name() else {
+            continue;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let name = rel
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if name == "netracker.exe" {
+            let mut out =
+                File::create(&tmp_app).map_err(|e| format!("Failed to extract exe: {}", e))?;
+            io::copy(&mut entry, &mut out).map_err(|e| format!("Extract failed: {}", e))?;
+            found_app = true;
+        } else if name == "netracker-updater.exe" {
+            if let Ok(mut out) = File::create(&tmp_updater) {
+                let _ = io::copy(&mut entry, &mut out);
+            }
+        }
+    }
+
+    if !found_app {
+        let _ = fs::remove_file(&tmp_app);
+        let _ = fs::remove_file(&tmp_updater);
+        return Err("Archive did not contain Netracker.exe.".into());
+    }
+
     let mut old_name = target.as_os_str().to_os_string();
     old_name.push(".old");
     let backup = PathBuf::from(old_name);
@@ -156,22 +223,27 @@ fn replace_windows(target: &Path, staged: &Path) -> Result<(), String> {
     loop {
         match fs::rename(target, &backup) {
             Ok(()) => break,
-            Err(e) if start.elapsed() < timeout => {
-                let _ = e;
+            Err(_) if start.elapsed() < timeout => {
                 thread::sleep(Duration::from_millis(150));
             }
-            Err(e) => return Err(format!("Failed to move old executable: {}", e)),
+            Err(e) => {
+                let _ = fs::remove_file(&tmp_app);
+                let _ = fs::remove_file(&tmp_updater);
+                return Err(format!("Failed to replace running executable: {}", e));
+            }
         }
     }
 
-    let install_res = match fs::rename(staged, target) {
-        Ok(()) => Ok(()),
-        Err(_) => fs::copy(staged, target).map(|_| ()),
-    };
-
-    if let Err(e) = install_res {
+    if let Err(e) = fs::rename(&tmp_app, target) {
         let _ = fs::rename(&backup, target);
+        let _ = fs::remove_file(&tmp_app);
+        let _ = fs::remove_file(&tmp_updater);
         return Err(format!("Failed to install new executable: {}", e));
+    }
+
+    if tmp_updater.is_file() {
+        let updater_dest = target_dir.join("netracker-updater.exe");
+        let _ = fs::rename(&tmp_updater, updater_dest);
     }
 
     let _ = Command::new(target).spawn();
@@ -199,20 +271,23 @@ fn replace_linux(pid: u32, target: &Path, staged: &Path) -> Result<(), String> {
     let mut archive = Archive::new(dec);
     let mut found_app = false;
 
-    for entry in archive.entries().map_err(|e| format!("Invalid archive: {}", e))? {
+    for entry in archive
+        .entries()
+        .map_err(|e| format!("Invalid archive: {}", e))?
+    {
         let mut entry = entry.map_err(|e| format!("Corrupt entry: {}", e))?;
         let entry_type = entry.header().entry_type();
         if entry_type.is_symlink() || entry_type.is_hard_link() {
             continue;
         }
         let path = entry.path().map_err(|e| format!("Invalid path: {}", e))?;
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
-        if path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir)) {
+        if path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir))
+        {
             continue;
         }
+        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if file_name == "netracker" {
             entry
                 .unpack(&tmp_app)
@@ -262,7 +337,9 @@ fn replace_macos(pid: u32, target: &Path, staged: &Path) -> Result<(), String> {
     let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {}", e))?;
 
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| format!("Corrupt zip entry: {}", e))?;
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("Corrupt zip entry: {}", e))?;
         let Some(rel) = entry.enclosed_name() else {
             continue;
         };
@@ -279,8 +356,9 @@ fn replace_macos(pid: u32, target: &Path, staged: &Path) -> Result<(), String> {
             if let Some(p) = out_path.parent() {
                 fs::create_dir_all(p).map_err(|e| format!("mkdir failed: {}", e))?;
             }
-            let mut out_file = File::create(&out_path).map_err(|e| format!("create failed: {}", e))?;
-            std::io::copy(&mut entry, &mut out_file).map_err(|e| format!("extract failed: {}", e))?;
+            let mut out_file =
+                File::create(&out_path).map_err(|e| format!("create failed: {}", e))?;
+            io::copy(&mut entry, &mut out_file).map_err(|e| format!("extract failed: {}", e))?;
         }
     }
 
@@ -306,10 +384,404 @@ fn replace_macos(pid: u32, target: &Path, staged: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn main() {
-    let Some(args) = parse_args() else {
-        return;
+// ---------- Interactive Terminal Mode ----------
+
+#[cfg(target_os = "windows")]
+fn enable_ansi_colors() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> isize;
+        fn GetConsoleMode(h_console_handle: isize, lp_mode: *mut u32) -> i32;
+        fn SetConsoleMode(h_console_handle: isize, dw_mode: u32) -> i32;
+    }
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+    unsafe {
+        let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+        if handle != -1 && handle != 0 {
+            let mut mode = 0u32;
+            if GetConsoleMode(handle, &mut mode) != 0 {
+                let _ = SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn enable_ansi_colors() {}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn maybe_relaunch_in_terminal(raw: &[String]) -> bool {
+    if io::stdout().is_terminal() || raw.iter().any(|a| a == "--in-terminal") {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
     };
+    let exe_str = exe.to_string_lossy().to_string();
+    let candidates: &[(&str, &[&str])] = &[
+        ("x-terminal-emulator", &["-e"]),
+        ("gnome-terminal", &["--"]),
+        ("konsole", &["-e"]),
+        ("xfce4-terminal", &["-e"]),
+        ("kitty", &[]),
+        ("alacritty", &["-e"]),
+    ];
+    for (term, flags) in candidates {
+        let mut cmd = Command::new(term);
+        cmd.args(*flags);
+        cmd.arg(&exe_str);
+        cmd.arg("--in-terminal");
+        if cmd.spawn().is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+fn validate_https_url(url: &str) -> Result<(), String> {
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| "Insecure update URL rejected.".to_string())?;
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.contains('@') {
+        return Err("Invalid credentials in update URL.".into());
+    }
+    let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
+    if ALLOWED_HOSTS.iter().any(|&allowed| host == allowed) {
+        Ok(())
+    } else {
+        Err(format!("Untrusted update host rejected: {}", host))
+    }
+}
+
+fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
+    let clean = version.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+fn is_newer(remote: &str, current: &str) -> bool {
+    match (parse_semver(remote), parse_semver(current)) {
+        (Some(r), Some(c)) => r > c,
+        _ => false,
+    }
+}
+
+fn expected_asset_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Netracker-Windows-x64.zip"
+    } else if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            "Netracker-macOS-ARM64.zip"
+        } else {
+            "Netracker-macOS-Intel.zip"
+        }
+    } else {
+        "Netracker-Linux-x64.tar.gz"
+    }
+}
+
+fn parse_expected_sha256(checksums: &str, filename: &str) -> Option<String> {
+    for line in checksums.lines() {
+        let mut parts = line.trim().split_whitespace();
+        let hash = parts.next()?;
+        let name = parts.next()?.trim_start_matches('*');
+        if name == filename && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn data_directory() -> PathBuf {
+    directories::ProjectDirs::from("app", "netracker", "NeTracker")
+        .map(|d| d.data_local_dir().to_path_buf())
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+fn locate_target_app() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Cannot locate updater: {}", e))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| "Invalid updater directory.".to_string())?;
+
+    #[cfg(target_os = "windows")]
+    {
+        let p = dir.join("Netracker.exe");
+        if p.is_file() {
+            return Ok(p);
+        }
+        Err("Netracker.exe not found in the same folder as netracker-updater.exe.".into())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let p = dir.join("netracker");
+        if p.is_file() {
+            return Ok(p);
+        }
+        Err("netracker binary not found in the same folder as netracker-updater.".into())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(bundle) = dir.parent().and_then(|p| p.parent()) {
+            if bundle.extension().and_then(|e| e.to_str()) == Some("app") {
+                return Ok(bundle.to_path_buf());
+            }
+        }
+        let apps = PathBuf::from("/Applications/Netracker.app");
+        if apps.is_dir() {
+            return Ok(apps);
+        }
+        Err("Netracker.app not found.".into())
+    }
+}
+
+fn countdown_and_exit(seconds: u64) {
+    println!();
+    for s in (1..=seconds).rev() {
+        print!("\r{C_MUTED}Closing in {}s...{C_RESET}   ", s);
+        let _ = io::stdout().flush();
+        thread::sleep(Duration::from_secs(1));
+    }
+    println!("\r{C_MUTED}Done.               {C_RESET}");
+}
+
+fn print_banner() {
+    println!();
+    println!("{C_GREEN}{C_BOLD}  ┌──────────────────────────────────────────┐{C_RESET}");
+    println!("{C_GREEN}{C_BOLD}  │       NeTracker Standalone Updater       │{C_RESET}");
+    println!("{C_GREEN}{C_BOLD}  └──────────────────────────────────────────┘{C_RESET}");
+    println!();
+}
+
+fn draw_progress(downloaded: u64, total: u64) {
+    let width = 24usize;
+    let pct = if total > 0 {
+        (downloaded as f64 / total as f64).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let filled = (pct * width as f64).round() as usize;
+    let bar: String = "█".repeat(filled) + &"░".repeat(width.saturating_sub(filled));
+    let dl_mb = downloaded as f64 / (1024.0 * 1024.0);
+    let tot_mb = total as f64 / (1024.0 * 1024.0);
+    print!(
+        "\r  {C_GREEN}[{bar}]{C_RESET} {C_BOLD}{:>3}%{C_RESET}  {C_MUTED}({:.2} / {:.2} MB){C_RESET}",
+        (pct * 100.0).round() as u32,
+        dl_mb,
+        tot_mb
+    );
+    let _ = io::stdout().flush();
+}
+
+fn run_interactive() -> Result<(), String> {
+    enable_ansi_colors();
+    print_banner();
+
+    let target = locate_target_app()?;
+    let data_dir = data_directory();
+    let installed_version = fs::read_to_string(data_dir.join("version.txt"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    println!(
+        "  {C_MUTED}Target:{C_RESET}  {}",
+        target.display()
+    );
+    if let Some(ref v) = installed_version {
+        println!("  {C_MUTED}Current:{C_RESET} v{}", v);
+    }
+    println!();
+
+    println!("{C_BLUE}[1/4]{C_RESET} Checking for the latest official release...");
+    validate_https_url(API_LATEST_URL)?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(30))
+        .redirects(5)
+        .build();
+
+    let resp = agent
+        .get(API_LATEST_URL)
+        .set("User-Agent", "NeTracker-Updater")
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("Failed to reach GitHub: {}", e))?;
+
+    let mut raw_body = String::new();
+    resp.into_reader()
+        .take(MAX_CHECKSUMS_BYTES)
+        .read_to_string(&mut raw_body)
+        .map_err(|e| format!("Failed to read release response: {}", e))?;
+
+    let json: serde_json::Value =
+        serde_json::from_str(&raw_body).map_err(|e| format!("Invalid release JSON: {}", e))?;
+
+    if json.get("draft").and_then(|v| v.as_bool()).unwrap_or(false)
+        || json
+            .get("prerelease")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    {
+        println!("  {C_GREEN}✓{C_RESET} No newer official release available.");
+        return Ok(());
+    }
+
+    let tag = json
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing release tag.".to_string())?
+        .to_string();
+
+    if let Some(ref current) = installed_version {
+        if !is_newer(&tag, current) {
+            println!("  {C_GREEN}✓{C_RESET} Already up to date ({C_BOLD}{}{C_RESET}).", tag);
+            return Ok(());
+        }
+    }
+
+    println!("  {C_GREEN}✓{C_RESET} Found release {C_BOLD}{}{C_RESET}", tag);
+
+    let assets = json
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "Release contains no assets.".to_string())?;
+    let want_asset = expected_asset_name();
+    let mut asset_url = None;
+    let mut checksums_url = None;
+    for item in assets {
+        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let url = item
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if name == want_asset {
+            asset_url = Some(url.to_string());
+        } else if name == "SHA256SUMS.txt" {
+            checksums_url = Some(url.to_string());
+        }
+    }
+
+    let (Some(asset_url), Some(checksums_url)) = (asset_url, checksums_url) else {
+        return Err(format!("Release {} is missing {} or SHA256SUMS.txt.", tag, want_asset));
+    };
+    validate_https_url(&asset_url)?;
+    validate_https_url(&checksums_url)?;
+
+    let staging_dir = data_dir.join("update-staging");
+    let _ = fs::remove_dir_all(&staging_dir);
+    fs::create_dir_all(&staging_dir).map_err(|e| format!("Cannot create staging dir: {}", e))?;
+    let _cleanup = CleanupGuard {
+        dir: staging_dir.clone(),
+    };
+
+    println!();
+    println!("{C_BLUE}[2/4]{C_RESET} Downloading {C_BOLD}{}{C_RESET}...", want_asset);
+
+    let mut checksums = String::new();
+    agent
+        .get(&checksums_url)
+        .set("User-Agent", "NeTracker-Updater")
+        .call()
+        .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {}", e))?
+        .into_reader()
+        .take(MAX_CHECKSUMS_BYTES)
+        .read_to_string(&mut checksums)
+        .map_err(|e| format!("Failed to read SHA256SUMS.txt: {}", e))?;
+
+    let expected_hash = parse_expected_sha256(&checksums, want_asset)
+        .ok_or_else(|| format!("SHA-256 entry missing for {}.", want_asset))?;
+
+    let resp = agent
+        .get(&asset_url)
+        .set("User-Agent", "NeTracker-Updater")
+        .call()
+        .map_err(|e| format!("Download failed: {}", e))?;
+    validate_https_url(resp.get_url())?;
+
+    let content_len = resp
+        .header("Content-Length")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    if content_len > MAX_ASSET_BYTES {
+        return Err("Update archive exceeds 100 MB safety limit.".into());
+    }
+
+    let staged_path = staging_dir.join(want_asset);
+    let mut reader = resp.into_reader();
+    let mut out = File::create(&staged_path).map_err(|e| format!("Create error: {}", e))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; STREAM_BUF_SIZE];
+    let mut downloaded = 0u64;
+    let mut last_draw = Instant::now();
+
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Download interrupted: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        downloaded = downloaded.saturating_add(n as u64);
+        if downloaded > MAX_ASSET_BYTES {
+            return Err("Update archive exceeds 100 MB safety limit.".into());
+        }
+        out.write_all(&buf[..n])
+            .map_err(|e| format!("Write error: {}", e))?;
+        hasher.update(&buf[..n]);
+        if content_len > 0 && last_draw.elapsed() >= Duration::from_millis(75) {
+            draw_progress(downloaded, content_len);
+            last_draw = Instant::now();
+        }
+    }
+    out.flush().map_err(|e| format!("Flush error: {}", e))?;
+    drop(out);
+    draw_progress(downloaded, content_len.max(downloaded));
+    println!();
+
+    println!();
+    println!("{C_BLUE}[3/4]{C_RESET} Verifying SHA-256 integrity...");
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
+    if !constant_time_eq(actual.as_bytes(), expected_hash.as_bytes()) {
+        return Err("Checksum verification failed. Update aborted.".into());
+    }
+    println!("  {C_GREEN}✓{C_RESET} SHA-256 verified");
+
+    println!();
+    println!("{C_BLUE}[4/4]{C_RESET} Installing update...");
+    if is_port_open() {
+        println!(
+            "  {C_YELLOW}!{C_RESET} NeTracker is running — please close it to continue..."
+        );
+        while is_port_open() {
+            thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    replace_windows(&target, &staged_path)?;
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    replace_linux(0, &target, &staged_path)?;
+
+    #[cfg(target_os = "macos")]
+    replace_macos(0, &target, &staged_path)?;
+
+    println!("  {C_GREEN}✓{C_RESET} Updated to {C_BOLD}{}{C_RESET} — NeTracker launched.", tag);
+    Ok(())
+}
+
+fn run_silent(args: SilentArgs) {
     let _cleanup = CleanupGuard {
         dir: args.staging_dir.clone(),
     };
@@ -349,4 +821,28 @@ fn main() {
 
     #[cfg(target_os = "macos")]
     let _ = replace_macos(args.pid, &args.target, &canon_staged);
+}
+
+fn main() {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    if raw.iter().any(|a| a == "--silent") {
+        if let Some(args) = parse_silent_args(&raw) {
+            run_silent(args);
+        }
+        return;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if maybe_relaunch_in_terminal(&raw) {
+        return;
+    }
+
+    match run_interactive() {
+        Ok(()) => {}
+        Err(err) => {
+            println!();
+            println!("  {C_RED}✗ Error:{C_RESET} {}", err);
+        }
+    }
+    countdown_and_exit(5);
 }

@@ -553,6 +553,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     updater::cleanup_old_binary();
+    updater::write_installed_version();
 
     let instance_server = match single_instance::acquire() {
         single_instance::InstanceLock::Primary(server) => server,

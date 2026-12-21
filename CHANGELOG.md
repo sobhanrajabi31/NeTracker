@@ -4,10 +4,10 @@ All notable changes to NeTracker follow [Semantic Versioning](https://semver.org
 
 ## [0.3.10] - 2026-12-21
 
-- **Auto-updater (`src/updater.rs`, `src/bin/netracker_updater.rs`, `Cargo.toml`):** Cross-platform HTTPS update checker (`ureq` + rustls) with strict host allowlisting, 64 KB single-pass streaming download with `SHA256SUMS.txt` constant-time verification, automatic staging cleanup via RAII guard, and standalone `netracker-updater` binary that atomically replaces the app with rollback on failure.
+- **Auto-updater (`src/updater.rs`, `src/bin/netracker_updater.rs`, `Cargo.toml`):** Cross-platform HTTPS update checker (`ureq` + rustls) with strict host allowlisting, 64 KB single-pass streaming download with `SHA256SUMS.txt` constant-time verification, automatic staging cleanup via RAII guard, and dual-mode standalone `netracker-updater` binary (silent background `--silent` mode from the app, colorful interactive terminal UI with progress bar and 5s auto-close when launched directly).
 - **Graceful `exit_for_update` handoff (`src/single_instance.rs`, `src/main.rs`):** Per-process 128-bit loopback token lets the updater ask NeTracker to save state, release WFP/ETW handles, and exit cleanly before file replacement.
 - **About & startup update UI (`ui/app.slint`, `build.rs`, `src/main.rs`):** Embed short Git commit hash next to the version in About (`v0.3.10 (<sha>)`), add animated `Check for updates` / `Install` / progress / error states inline in About, and show a tray-aware startup update modal only when the window is visible.
-- **CI packaging (`.github/workflows/build.yml`):** Bundle `netracker-updater` in Linux/macOS archives, upload `Netracker-Updater-Windows-x64.exe` alongside `Netracker-Windows-x64.exe`, and include all binaries in `SHA256SUMS.txt`.
+- **CI packaging (`.github/workflows/build.yml`, `README.md`):** Package Windows as a single `Netracker-Windows-x64.zip` bundling `Netracker.exe` and `netracker-updater.exe` (matching Linux/macOS archives) and include all 5 artifacts in `SHA256SUMS.txt`.
 
 ## [0.3.9] - 2026-12-21
 

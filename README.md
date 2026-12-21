@@ -34,7 +34,7 @@ Download the latest archive for your platform from [Releases](https://github.com
 
 ### Windows
 
-Run `Netracker-Windows-x64.exe` directly — no installer or WebView2 required. If ETW monitoring is denied, right-click the executable and choose **Run as administrator**.
+Extract `Netracker-Windows-x64.zip` and run `Netracker.exe` — no installer or WebView2 required (`netracker-updater.exe` is included in the same folder for automatic and standalone updates). If ETW monitoring is denied, right-click `Netracker.exe` and choose **Run as administrator**.
 
 ### Linux (Ubuntu / Debian)
 
@@ -87,7 +87,7 @@ NeTracker uses [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 On every push to `main`/`master` (or manual dispatch), `.github/workflows/build.yml`:
 
 1. Verifies the version from `Cargo.toml`.
-2. Builds 5 artifacts: `Netracker-Windows-x64.exe`, `Netracker-Linux-x64.tar.gz`, `Netracker-macOS-ARM64.zip`, `Netracker-macOS-Intel.zip`, and `Netracker-Source.zip`.
+2. Builds 5 artifacts: `Netracker-Windows-x64.zip`, `Netracker-Linux-x64.tar.gz`, `Netracker-macOS-ARM64.zip`, `Netracker-macOS-Intel.zip`, and `Netracker-Source.zip`.
 3. `main`/`master` publishes official `v<version>` releases; `fix/**`, `feat/**`, `hotfix/**`, and `stage/**` publish `v<version>-test` pre-releases with `SHA256SUMS.txt` and extracted notes from [CHANGELOG.md](CHANGELOG.md). Existing releases and tags are never deleted.
 4. Official (non-prerelease) releases auto-update the version badge on line 1 of `README.md`, and `.github/workflows/sync-release-notes.yml` keeps release notes and the README version synced. Every workflow run prunes previous completed Actions runs and artifacts while keeping only the latest run (`retention-days: 7`).
 
