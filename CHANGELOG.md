@@ -2,6 +2,12 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.7] - 2026-12-20
+
+- **Focus Mode (`native/focus_windows.cpp`, `src/focus.rs`, `build.rs`):** Windows-only dynamic WFP allowlist (`FWPM_SESSION_FLAG_DYNAMIC`) that blocks all outbound/inbound traffic except selected `.exe` files, loopback, DNS (`53`), and DHCP (`67`/`68`/`546`/`547`); crash-safe cleanup on close/exit.
+- **Multi-app priority ordering (`src/focus.rs`, `src/config.rs`):** Reorderable allowlist applying Windows QoS DSCP tiers (`46`/`34`/`26`/`18`/`10`) by rank (`#1` highest) and native `GetOpenFileNameW` `.exe` picker; persisted in `config.json`.
+- **Focus tab UI (`ui/app.slint`, `src/main.rs`):** Add `Focus` tab with `Windows only` badge, master toggle, status/error banners, rank/priority pills, `↑`/`↓` reorder controls, remove button, and custom scrollbar.
+
 ## [0.3.6] - 2026-12-20
 
 - **Instant-save Settings (`ui/app.slint`, `src/main.rs`):** Remove the `Save changes` button; every setting (theme, refresh rate, speed units, startup, tray behavior) persists to `config.json` immediately on change.

@@ -403,6 +403,11 @@ jobs:
             echo "Release $TAG exists; updating tag, notes, and assets..."
             git tag -a -f "$TAG" "$GITHUB_SHA" -m "$TITLE"
             git push origin "refs/tags/$TAG" --force
+            for asset in release-assets/*; do
+              name="$(basename "$asset")"
+              gh release delete-asset "$TAG" "$name" --yes 2>/dev/null || true
+            done
+            sleep 2
             gh release upload "$TAG" release-assets/* --clobber
             gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md
           else
