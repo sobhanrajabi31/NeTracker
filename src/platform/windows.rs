@@ -93,11 +93,6 @@ impl Backend for WindowsBackend {
                     .into(),
             ),
 
-            183 => Err(
-                "The Netracker ETW session is already active."
-                    .into(),
-            ),
-
             code => Err(format!(
                 "Windows ETW error: {}",
                 code
