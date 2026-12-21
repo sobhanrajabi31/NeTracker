@@ -9,6 +9,7 @@ mod config;
 mod engine;
 mod focus;
 mod platform;
+mod single_instance;
 mod storage;
 mod tray;
 
@@ -40,6 +41,7 @@ struct UiState {
     last_titlebar_click: Option<Instant>,
     tray_available: bool,
     tray: Option<tray::TrayController>,
+    single_instance: single_instance::SingleInstanceServer,
     focus: focus::FocusController,
     refresh_timer: Timer,
     tray_timer: Timer,
@@ -399,14 +401,27 @@ fn apply_linux_min_size(ui: &AppWindow) {
 }
 
 fn show_and_focus(ui: &AppWindow) {
-    let _ = ui.show();
     #[cfg(all(unix, not(target_os = "macos")))]
-    apply_linux_min_size(ui);
-    ui.window().set_minimized(false);
-    ui.window().with_winit_window(|w| {
-        w.set_minimized(false);
-        w.focus_window();
-    });
+    {
+        ui.window().with_winit_window(|w| {
+            w.set_minimized(false);
+            w.set_visible(false);
+            w.set_visible(true);
+            w.focus_window();
+        });
+        let _ = ui.show();
+        apply_linux_min_size(ui);
+        ui.window().request_redraw();
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        let _ = ui.show();
+        ui.window().set_minimized(false);
+        ui.window().with_winit_window(|w| {
+            w.set_minimized(false);
+            w.focus_window();
+        });
+    }
 }
 
 fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
@@ -417,10 +432,15 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
         Duration::from_millis(150),
         move || {
             if let Some(ui) = weak.upgrade() {
-                let actions = {
+                let (actions, wake) = {
                     let s = st.borrow();
-                    s.tray.as_ref().map(|t| t.poll()).unwrap_or_default()
+                    let actions = s.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
+                    let wake = s.single_instance.poll_show();
+                    (actions, wake)
                 };
+                if wake {
+                    show_and_focus(&ui);
+                }
                 for action in actions {
                     match action {
                         tray::TrayAction::Open => show_and_focus(&ui),
@@ -436,6 +456,11 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let instance_server = match single_instance::acquire() {
+        single_instance::InstanceLock::Primary(server) => server,
+        single_instance::InstanceLock::Secondary => return Ok(()),
+    };
+
     // Use synchronous software rendering on Windows to prevent
     // OpenGL/WGL swapchain tearing and transparent gaps during resize.
     #[cfg(target_os = "windows")]
@@ -508,6 +533,7 @@ fn main() -> Result<(), slint::PlatformError> {
         last_titlebar_click: None,
         tray_available,
         tray: tray_controller,
+        single_instance: instance_server,
         focus: focus::FocusController::new(),
         refresh_timer: Timer::default(),
         tray_timer: Timer::default(),
@@ -518,9 +544,7 @@ fn main() -> Result<(), slint::PlatformError> {
     sync_focus_props(&ui, &state.borrow());
     update_ui(&ui, &mut state.borrow_mut());
     start_refresh_timer(&ui, &state);
-    if tray_available {
-        start_tray_timer(&ui, &state);
-    }
+    start_tray_timer(&ui, &state);
 
     // Toggle theme (instant save)
     {

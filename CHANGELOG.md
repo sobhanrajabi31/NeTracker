@@ -2,6 +2,12 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.9] - 2026-12-21
+
+- **Single instance (`src/single_instance.rs`, `src/main.rs`):** Bind loopback `127.0.0.1:47391` on startup so launching NeTracker again signals the running instance to show and focus its window (even when minimized or in the system tray) and exits immediately.
+- **ETW message cleanup (`src/platform/windows.rs`):** Remove the duplicate-session error branch (`183`) superseded by single-instance enforcement.
+- **Linux tray unminimize (`src/main.rs`):** Toggle window visibility and refocus inside `with_winit_window` before `ui.show()`/`apply_linux_min_size` so tray `Open` restores minimized windows on X11/Wayland.
+
 ## [0.3.8] - 2026-12-21
 
 - **Linux X11/XWayland default backend (`src/main.rs`, `src/config.rs`, `ui/app.slint`):** Auto-enable `WINIT_UNIX_BACKEND=x11` on Linux when X11/XWayland (`DISPLAY`) is available (default `prefer_x11: true`) and add a Linux-only Settings toggle (`Use X11 backend (XWayland)`) taking effect after restart. Windows and macOS remain unchanged.
