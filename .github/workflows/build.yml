@@ -443,16 +443,30 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG exists; updating tag, notes, and assets..."
-            git tag -a -f "$TAG" "$GITHUB_SHA" -m "$TITLE"
-            git push origin "refs/tags/$TAG" --force
-            for asset in release-assets/*; do
-              name="$(basename "$asset")"
-              gh release delete-asset "$TAG" "$name" --yes 2>/dev/null || true
-            done
-            sleep 2
-            gh release upload "$TAG" release-assets/* --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md
+            if [ "$PRERELEASE" = "true" ]; then
+              echo "Pre-release $TAG exists; deleting release and tag before recreating..."
+              gh release delete "$TAG" --cleanup-tag --yes
+              sleep 2
+              gh release create "$TAG" release-assets/* \
+                --target "$GITHUB_SHA" \
+                --title "$TITLE" \
+                --notes-file release_notes.md \
+                --prerelease
+            else
+              echo "Release $TAG exists; updating tag, notes, and assets..."
+              git tag -a -f "$TAG" "$GITHUB_SHA" -m "$TITLE"
+              git push origin "refs/tags/$TAG" --force
+              EXISTING_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+              if [ -n "$EXISTING_ASSETS" ]; then
+                while IFS= read -r name; do
+                  [ -z "$name" ] && continue
+                  gh release delete-asset "$TAG" "$name" --yes 2>/dev/null || true
+                done <<< "$EXISTING_ASSETS"
+              fi
+              sleep 2
+              gh release upload "$TAG" release-assets/* --clobber
+              gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md
+            fi
           else
             echo "Creating new tag & release $TAG..."
             FLAGS=""
