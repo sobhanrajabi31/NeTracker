@@ -48,6 +48,7 @@ struct UiState {
     window_visible: bool,
     update_rx: Option<mpsc::Receiver<updater::UpdateEvent>>,
     available_release: Option<updater::ReleaseInfo>,
+    rollback_release: Option<updater::ReleaseInfo>,
     is_startup_check: bool,
     pending_update_modal: bool,
     update_modal_dismissed: bool,
@@ -238,9 +239,14 @@ fn update_ui(ui: &AppWindow, state: &mut UiState) {
             format!("Monitoring since {}", s.since).into()
         },
     );
-    ui.set_version_text(format!("v{}", env!("CARGO_PKG_VERSION")).into());
+    ui.set_version_text(updater::current_display_version().into());
     ui.set_about_version_text(
-        format!("v{} ({})", env!("CARGO_PKG_VERSION"), env!("NETRACKER_GIT_SHA")).into(),
+        format!(
+            "{} ({})",
+            updater::current_display_version(),
+            env!("NETRACKER_GIT_SHA")
+        )
+        .into(),
     );
 
     let err = s
@@ -486,14 +492,16 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                                 ui.set_update_status(2);
                             }
                         }
-                        updater::UpdateEvent::Available(info) => {
+                        updater::UpdateEvent::OfficialAvailable(info) => {
                             ui.set_update_latest_version(format!("v{}", info.version).into());
                             ui.set_update_notes(info.notes.clone().into());
+                            ui.set_update_modal_is_prerelease(false);
                             ui.set_update_status(3);
                             let mut s = st.borrow_mut();
                             let was_startup = s.is_startup_check;
                             s.is_startup_check = false;
                             s.available_release = Some(info);
+                            s.rollback_release = None;
                             if was_startup && !s.update_modal_dismissed {
                                 if s.window_visible {
                                     ui.set_update_modal_open(true);
@@ -501,6 +509,36 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                                     s.pending_update_modal = true;
                                 }
                             }
+                        }
+                        updater::UpdateEvent::PrereleaseAvailable(info) => {
+                            ui.set_update_latest_version(format!("v{}", info.version).into());
+                            ui.set_update_notes(info.notes.clone().into());
+                            ui.set_update_modal_is_prerelease(true);
+                            ui.set_update_status(7);
+                            let mut s = st.borrow_mut();
+                            let was_startup = s.is_startup_check;
+                            s.is_startup_check = false;
+                            s.available_release = Some(info);
+                            s.rollback_release = None;
+                            if was_startup && !s.update_modal_dismissed {
+                                if s.window_visible {
+                                    ui.set_update_modal_open(true);
+                                } else {
+                                    s.pending_update_modal = true;
+                                }
+                            }
+                        }
+                        updater::UpdateEvent::OnPrereleaseAhead { official } => {
+                            let mut s = st.borrow_mut();
+                            s.is_startup_check = false;
+                            s.available_release = None;
+                            if let Some(ref off) = official {
+                                ui.set_update_official_version(format!("v{}", off.version).into());
+                            } else {
+                                ui.set_update_official_version("".into());
+                            }
+                            s.rollback_release = official;
+                            ui.set_update_status(8);
                         }
                         updater::UpdateEvent::DownloadProgress(p) => {
                             ui.set_update_status(4);
@@ -637,6 +675,7 @@ fn main() -> Result<(), slint::PlatformError> {
         window_visible: !hide_at_start,
         update_rx: None,
         available_release: None,
+        rollback_release: None,
         is_startup_check: false,
         pending_update_modal: false,
         update_modal_dismissed: false,
@@ -1213,6 +1252,27 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade() {
                 let mut s = st.borrow_mut();
                 if let Some(info) = s.available_release.clone() {
+                    let token = s.single_instance.exit_token().to_string();
+                    let (tx, rx) = mpsc::channel();
+                    s.update_rx = Some(rx);
+                    s.is_startup_check = false;
+                    ui.set_update_error("".into());
+                    ui.set_update_progress(0.0);
+                    ui.set_update_status(4);
+                    std::thread::spawn(move || updater::download_and_launch_updater(info, token, tx));
+                }
+            }
+        });
+    }
+
+    // Auto-updater: rollback from pre-release to latest official
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_install_rollback(move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                if let Some(info) = s.rollback_release.clone() {
                     let token = s.single_instance.exit_token().to_string();
                     let (tx, rx) = mpsc::channel();
                     s.update_rx = Some(rx);

@@ -10,7 +10,8 @@ use std::{
 };
 
 const LOOPBACK_ADDR: &str = "127.0.0.1:47391";
-const API_LATEST_URL: &str = "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases/latest";
+const API_RELEASES_URL: &str =
+    "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases?per_page=15";
 const ALLOWED_HOSTS: &[&str] = &[
     "api.github.com",
     "github.com",
@@ -176,41 +177,51 @@ fn replace_windows(target: &Path, staged: &Path) -> Result<(), String> {
     let _ = fs::remove_file(&tmp_app);
     let _ = fs::remove_file(&tmp_updater);
 
-    let file = File::open(staged).map_err(|e| format!("Cannot open zip archive: {}", e))?;
-    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {}", e))?;
-    let mut found_app = false;
+    let is_zip = staged
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("zip"))
+        .unwrap_or(false);
 
-    for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| format!("Corrupt zip entry: {}", e))?;
-        let Some(rel) = entry.enclosed_name() else {
-            continue;
-        };
-        if entry.is_dir() {
-            continue;
-        }
-        let name = rel
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if name == "netracker.exe" {
-            let mut out =
-                File::create(&tmp_app).map_err(|e| format!("Failed to extract exe: {}", e))?;
-            io::copy(&mut entry, &mut out).map_err(|e| format!("Extract failed: {}", e))?;
-            found_app = true;
-        } else if name == "netracker-updater.exe" {
-            if let Ok(mut out) = File::create(&tmp_updater) {
-                let _ = io::copy(&mut entry, &mut out);
+    if is_zip {
+        let file = File::open(staged).map_err(|e| format!("Cannot open zip archive: {}", e))?;
+        let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {}", e))?;
+        let mut found_app = false;
+
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| format!("Corrupt zip entry: {}", e))?;
+            let Some(rel) = entry.enclosed_name() else {
+                continue;
+            };
+            if entry.is_dir() {
+                continue;
+            }
+            let name = rel
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if name == "netracker.exe" {
+                let mut out =
+                    File::create(&tmp_app).map_err(|e| format!("Failed to extract exe: {}", e))?;
+                io::copy(&mut entry, &mut out).map_err(|e| format!("Extract failed: {}", e))?;
+                found_app = true;
+            } else if name == "netracker-updater.exe" {
+                if let Ok(mut out) = File::create(&tmp_updater) {
+                    let _ = io::copy(&mut entry, &mut out);
+                }
             }
         }
-    }
 
-    if !found_app {
-        let _ = fs::remove_file(&tmp_app);
-        let _ = fs::remove_file(&tmp_updater);
-        return Err("Archive did not contain Netracker.exe.".into());
+        if !found_app {
+            let _ = fs::remove_file(&tmp_app);
+            let _ = fs::remove_file(&tmp_updater);
+            return Err("Archive did not contain Netracker.exe.".into());
+        }
+    } else {
+        fs::copy(staged, &tmp_app).map_err(|e| format!("Failed to stage executable: {}", e))?;
     }
 
     let mut old_name = target.as_os_str().to_os_string();
@@ -465,25 +476,53 @@ fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-fn is_newer(remote: &str, current: &str) -> bool {
-    match (parse_semver(remote), parse_semver(current)) {
-        (Some(r), Some(c)) => r > c,
-        _ => false,
+fn asset_candidates() -> &'static [&'static str] {
+    if cfg!(target_os = "windows") {
+        &["Netracker-Windows-x64.zip", "Netracker-Windows-x64.exe"]
+    } else if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            &["Netracker-macOS-ARM64.zip"]
+        } else {
+            &["Netracker-macOS-Intel.zip"]
+        }
+    } else {
+        &["Netracker-Linux-x64.tar.gz"]
     }
 }
 
-fn expected_asset_name() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "Netracker-Windows-x64.zip"
-    } else if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "aarch64") {
-            "Netracker-macOS-ARM64.zip"
-        } else {
-            "Netracker-macOS-Intel.zip"
-        }
+fn prompt_yes_no(question: &str) -> bool {
+    print!("  {C_YELLOW}?{C_RESET} {} [y/N]: ", question);
+    let _ = io::stdout().flush();
+    let mut input = String::new();
+    if io::stdin().read_line(&mut input).is_ok() {
+        matches!(input.trim().to_ascii_lowercase().as_str(), "y" | "yes")
     } else {
-        "Netracker-Linux-x64.tar.gz"
+        false
     }
+}
+
+fn extract_release_choice(item: &serde_json::Value) -> Option<(String, String, String, String)> {
+    let tag = item.get("tag_name").and_then(|v| v.as_str())?;
+    let assets = item.get("assets").and_then(|v| v.as_array())?;
+    let mut chosen = None;
+    for candidate in asset_candidates() {
+        if let Some(found) = assets
+            .iter()
+            .find(|a| a.get("name").and_then(|v| v.as_str()) == Some(*candidate))
+        {
+            if let Some(url) = found.get("browser_download_url").and_then(|v| v.as_str()) {
+                chosen = Some((*candidate, url.to_string()));
+                break;
+            }
+        }
+    }
+    let checksums_url = assets
+        .iter()
+        .find(|a| a.get("name").and_then(|v| v.as_str()) == Some("SHA256SUMS.txt"))
+        .and_then(|a| a.get("browser_download_url").and_then(|v| v.as_str()))?
+        .to_string();
+    let (asset_name, asset_url) = chosen?;
+    Some((tag.to_string(), asset_name.to_string(), asset_url, checksums_url))
 }
 
 fn parse_expected_sha256(checksums: &str, filename: &str) -> Option<String> {
@@ -585,22 +624,26 @@ fn run_interactive() -> Result<(), String> {
 
     let target = locate_target_app()?;
     let data_dir = data_directory();
-    let installed_version = fs::read_to_string(data_dir.join("version.txt"))
+    let installed_raw = fs::read_to_string(data_dir.join("version.txt"))
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if env!("NETRACKER_IS_PRERELEASE") == "true" {
+                format!("{}-test", env!("CARGO_PKG_VERSION"))
+            } else {
+                env!("CARGO_PKG_VERSION").to_string()
+            }
+        });
+    let local_is_pre = installed_raw.contains('-') || env!("NETRACKER_IS_PRERELEASE") == "true";
+    let local_ver = parse_semver(&installed_raw);
 
-    println!(
-        "  {C_MUTED}Target:{C_RESET}  {}",
-        target.display()
-    );
-    if let Some(ref v) = installed_version {
-        println!("  {C_MUTED}Current:{C_RESET} v{}", v);
-    }
+    println!("  {C_MUTED}Target:{C_RESET}  {}", target.display());
+    println!("  {C_MUTED}Current:{C_RESET} v{}", installed_raw);
     println!();
 
-    println!("{C_BLUE}[1/4]{C_RESET} Checking for the latest official release...");
-    validate_https_url(API_LATEST_URL)?;
+    println!("{C_BLUE}[1/4]{C_RESET} Checking official & pre-release channels...");
+    validate_https_url(API_RELEASES_URL)?;
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(30))
@@ -608,7 +651,7 @@ fn run_interactive() -> Result<(), String> {
         .build();
 
     let resp = agent
-        .get(API_LATEST_URL)
+        .get(API_RELEASES_URL)
         .set("User-Agent", "NeTracker-Updater")
         .set("Accept", "application/vnd.github+json")
         .call()
@@ -620,57 +663,130 @@ fn run_interactive() -> Result<(), String> {
         .read_to_string(&mut raw_body)
         .map_err(|e| format!("Failed to read release response: {}", e))?;
 
-    let json: serde_json::Value =
+    let list: Vec<serde_json::Value> =
         serde_json::from_str(&raw_body).map_err(|e| format!("Invalid release JSON: {}", e))?;
 
-    if json.get("draft").and_then(|v| v.as_bool()).unwrap_or(false)
-        || json
+    let mut latest_official: Option<((u64, u64, u64), (String, String, String, String))> = None;
+    let mut latest_pre: Option<((u64, u64, u64), (String, String, String, String))> = None;
+
+    for item in &list {
+        if item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let is_pre = item
             .get("prerelease")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-    {
-        println!("  {C_GREEN}✓{C_RESET} No newer official release available.");
-        return Ok(());
+            .unwrap_or(false);
+        let Some(choice) = extract_release_choice(item) else {
+            continue;
+        };
+        let Some(ver) = parse_semver(&choice.0) else {
+            continue;
+        };
+        if is_pre {
+            if latest_pre.as_ref().map(|(v, _)| ver > *v).unwrap_or(true) {
+                latest_pre = Some((ver, choice));
+            }
+        } else if latest_official
+            .as_ref()
+            .map(|(v, _)| ver > *v)
+            .unwrap_or(true)
+        {
+            latest_official = Some((ver, choice));
+        }
     }
 
-    let tag = json
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "Missing release tag.".to_string())?
-        .to_string();
+    let selected = if let Some((off_ver, off_choice)) = &latest_official {
+        if local_ver
+            .map(|lv| *off_ver > lv || (*off_ver == lv && local_is_pre))
+            .unwrap_or(true)
+        {
+            println!(
+                "  {C_GREEN}✓{C_RESET} Official release available: {C_BOLD}{}{C_RESET}",
+                off_choice.0
+            );
+            Some(off_choice.clone())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
-    if let Some(ref current) = installed_version {
-        if !is_newer(&tag, current) {
-            println!("  {C_GREEN}✓{C_RESET} Already up to date ({C_BOLD}{}{C_RESET}).", tag);
+    let (tag, want_asset, asset_url, checksums_url) = if let Some(choice) = selected {
+        choice
+    } else if let Some((pre_ver, pre_choice)) = &latest_pre {
+        if local_ver.map(|lv| *pre_ver > lv).unwrap_or(false) {
+            println!("  {C_GREEN}✓{C_RESET} Official channel is up to date.");
+            println!(
+                "  {C_YELLOW}!{C_RESET} Test pre-release {C_BOLD}{}{C_RESET} is available and may contain bugs.",
+                pre_choice.0
+            );
+            if prompt_yes_no(&format!("Try test pre-release {}?", pre_choice.0)) {
+                pre_choice.clone()
+            } else {
+                println!("  {C_MUTED}Cancelled. Staying on current version.{C_RESET}");
+                return Ok(());
+            }
+        } else if local_is_pre {
+            println!(
+                "  {C_GREEN}✓{C_RESET} Already up to date (test pre-release {C_BOLD}v{}{C_RESET}).",
+                installed_raw
+            );
+            if let Some((off_ver, off_choice)) = &latest_official {
+                if local_ver.map(|lv| *off_ver < lv).unwrap_or(false) {
+                    println!(
+                        "  {C_MUTED}Latest official release is {}. You can roll back if needed.{C_RESET}",
+                        off_choice.0
+                    );
+                    if prompt_yes_no(&format!("Switch back to official {}?", off_choice.0)) {
+                        off_choice.clone()
+                    } else {
+                        return Ok(());
+                    }
+                } else {
+                    return Ok(());
+                }
+            } else {
+                return Ok(());
+            }
+        } else {
+            println!(
+                "  {C_GREEN}✓{C_RESET} Already up to date ({C_BOLD}v{}{C_RESET}).",
+                installed_raw
+            );
             return Ok(());
         }
-    }
-
-    println!("  {C_GREEN}✓{C_RESET} Found release {C_BOLD}{}{C_RESET}", tag);
-
-    let assets = json
-        .get("assets")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| "Release contains no assets.".to_string())?;
-    let want_asset = expected_asset_name();
-    let mut asset_url = None;
-    let mut checksums_url = None;
-    for item in assets {
-        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let url = item
-            .get("browser_download_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if name == want_asset {
-            asset_url = Some(url.to_string());
-        } else if name == "SHA256SUMS.txt" {
-            checksums_url = Some(url.to_string());
+    } else if local_is_pre {
+        println!(
+            "  {C_GREEN}✓{C_RESET} Already up to date (test pre-release {C_BOLD}v{}{C_RESET}).",
+            installed_raw
+        );
+        if let Some((off_ver, off_choice)) = &latest_official {
+            if local_ver.map(|lv| *off_ver < lv).unwrap_or(false) {
+                println!(
+                    "  {C_MUTED}Latest official release is {}. You can roll back if needed.{C_RESET}",
+                    off_choice.0
+                );
+                if prompt_yes_no(&format!("Switch back to official {}?", off_choice.0)) {
+                    off_choice.clone()
+                } else {
+                    return Ok(());
+                }
+            } else {
+                return Ok(());
+            }
+        } else {
+            return Ok(());
         }
-    }
-
-    let (Some(asset_url), Some(checksums_url)) = (asset_url, checksums_url) else {
-        return Err(format!("Release {} is missing {} or SHA256SUMS.txt.", tag, want_asset));
+    } else {
+        println!(
+            "  {C_GREEN}✓{C_RESET} Already up to date ({C_BOLD}v{}{C_RESET}).",
+            installed_raw
+        );
+        return Ok(());
     };
+
     validate_https_url(&asset_url)?;
     validate_https_url(&checksums_url)?;
 
@@ -695,7 +811,7 @@ fn run_interactive() -> Result<(), String> {
         .read_to_string(&mut checksums)
         .map_err(|e| format!("Failed to read SHA256SUMS.txt: {}", e))?;
 
-    let expected_hash = parse_expected_sha256(&checksums, want_asset)
+    let expected_hash = parse_expected_sha256(&checksums, &want_asset)
         .ok_or_else(|| format!("SHA-256 entry missing for {}.", want_asset))?;
 
     let resp = agent
@@ -713,7 +829,7 @@ fn run_interactive() -> Result<(), String> {
         return Err("Update archive exceeds 100 MB safety limit.".into());
     }
 
-    let staged_path = staging_dir.join(want_asset);
+    let staged_path = staging_dir.join(&want_asset);
     let mut reader = resp.into_reader();
     let mut out = File::create(&staged_path).map_err(|e| format!("Create error: {}", e))?;
     let mut hasher = Sha256::new();

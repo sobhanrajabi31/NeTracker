@@ -9,7 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const API_LATEST_URL: &str = "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases/latest";
+const API_RELEASES_URL: &str =
+    "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases?per_page=15";
 const ALLOWED_HOSTS: &[&str] = &[
     "api.github.com",
     "github.com",
@@ -25,6 +26,7 @@ pub struct ReleaseInfo {
     pub version: String,
     pub tag: String,
     pub notes: String,
+    pub is_prerelease: bool,
     pub asset_name: String,
     pub asset_url: String,
     pub checksums_url: String,
@@ -34,23 +36,41 @@ pub struct ReleaseInfo {
 pub enum UpdateEvent {
     Checking,
     UpToDate,
-    Available(ReleaseInfo),
+    OfficialAvailable(ReleaseInfo),
+    PrereleaseAvailable(ReleaseInfo),
+    OnPrereleaseAhead { official: Option<ReleaseInfo> },
     DownloadProgress(f32),
     Installing,
     Error(String),
 }
 
-pub fn expected_asset_name() -> &'static str {
+pub fn is_current_prerelease() -> bool {
+    env!("NETRACKER_IS_PRERELEASE") == "true"
+}
+
+pub fn current_stored_version() -> String {
+    if is_current_prerelease() {
+        format!("{}-test", env!("CARGO_PKG_VERSION"))
+    } else {
+        env!("CARGO_PKG_VERSION").to_string()
+    }
+}
+
+pub fn current_display_version() -> String {
+    format!("v{}", current_stored_version())
+}
+
+fn asset_candidates() -> &'static [&'static str] {
     if cfg!(target_os = "windows") {
-        "Netracker-Windows-x64.zip"
+        &["Netracker-Windows-x64.zip", "Netracker-Windows-x64.exe"]
     } else if cfg!(target_os = "macos") {
         if cfg!(target_arch = "aarch64") {
-            "Netracker-macOS-ARM64.zip"
+            &["Netracker-macOS-ARM64.zip"]
         } else {
-            "Netracker-macOS-Intel.zip"
+            &["Netracker-macOS-Intel.zip"]
         }
     } else {
-        "Netracker-Linux-x64.tar.gz"
+        &["Netracker-Linux-x64.tar.gz"]
     }
 }
 
@@ -88,13 +108,6 @@ fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-fn is_newer(remote: &str, current: &str) -> bool {
-    match (parse_semver(remote), parse_semver(current)) {
-        (Some(r), Some(c)) => r > c,
-        _ => false,
-    }
-}
-
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -109,7 +122,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 fn compact_notes(body: &str) -> String {
     body.lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with("`v"))
+        .filter(|l| !l.is_empty() && !l.starts_with("`v") && !l.starts_with("> **Test Pre-Release**"))
         .take(6)
         .collect::<Vec<_>>()
         .join("\n")
@@ -123,9 +136,57 @@ fn build_agent() -> ureq::Agent {
         .build()
 }
 
+fn extract_release_info(item: &serde_json::Value, is_prerelease: bool) -> Option<ReleaseInfo> {
+    let tag = item.get("tag_name").and_then(|v| v.as_str())?;
+    if tag.is_empty() {
+        return None;
+    }
+    let assets = item.get("assets").and_then(|v| v.as_array())?;
+    let mut checksums_url: Option<String> = None;
+    let mut chosen_asset: Option<(&'static str, String)> = None;
+
+    for candidate in asset_candidates() {
+        if let Some(found) = assets.iter().find(|a| {
+            a.get("name").and_then(|v| v.as_str()) == Some(*candidate)
+        }) {
+            if let Some(url) = found.get("browser_download_url").and_then(|v| v.as_str()) {
+                chosen_asset = Some((*candidate, url.to_string()));
+                break;
+            }
+        }
+    }
+
+    for a in assets {
+        if a.get("name").and_then(|v| v.as_str()) == Some("SHA256SUMS.txt") {
+            if let Some(url) = a.get("browser_download_url").and_then(|v| v.as_str()) {
+                checksums_url = Some(url.to_string());
+            }
+            break;
+        }
+    }
+
+    let (asset_name, asset_url) = chosen_asset?;
+    let checksums_url = checksums_url?;
+    if validate_https_url(&asset_url).is_err() || validate_https_url(&checksums_url).is_err() {
+        return None;
+    }
+
+    let body = item.get("body").and_then(|v| v.as_str()).unwrap_or("");
+    let version = tag.trim_start_matches(['v', 'V']).to_string();
+    Some(ReleaseInfo {
+        version,
+        tag: tag.to_string(),
+        notes: compact_notes(body),
+        is_prerelease,
+        asset_name: asset_name.to_string(),
+        asset_url,
+        checksums_url,
+    })
+}
+
 pub fn check_for_updates(tx: Sender<UpdateEvent>) {
     let _ = tx.send(UpdateEvent::Checking);
-    if let Err(err) = validate_https_url(API_LATEST_URL) {
+    if let Err(err) = validate_https_url(API_RELEASES_URL) {
         let _ = tx.send(UpdateEvent::Error(err));
         return;
     }
@@ -133,7 +194,7 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
     let agent = build_agent();
     let ua = format!("NeTracker/{}", env!("CARGO_PKG_VERSION"));
     let resp = match agent
-        .get(API_LATEST_URL)
+        .get(API_RELEASES_URL)
         .set("User-Agent", &ua)
         .set("Accept", "application/vnd.github+json")
         .call()
@@ -151,10 +212,14 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
         .take(MAX_CHECKSUMS_BYTES)
         .read_to_string(&mut raw_body)
     {
-        let _ = tx.send(UpdateEvent::Error(format!("Failed to read release data: {}", e)));
+        let _ = tx.send(UpdateEvent::Error(format!(
+            "Failed to read release data: {}",
+            e
+        )));
         return;
     }
-    let json: serde_json::Value = match serde_json::from_str(&raw_body) {
+
+    let list: Vec<serde_json::Value> = match serde_json::from_str(&raw_body) {
         Ok(v) => v,
         Err(e) => {
             let _ = tx.send(UpdateEvent::Error(format!("Invalid release data: {}", e)));
@@ -162,78 +227,74 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
         }
     };
 
-    if json.get("draft").and_then(|v| v.as_bool()).unwrap_or(false)
-        || json
+    let mut latest_official: Option<( (u64, u64, u64), ReleaseInfo )> = None;
+    let mut latest_pre: Option<( (u64, u64, u64), ReleaseInfo )> = None;
+
+    for item in &list {
+        if item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let is_pre = item
             .get("prerelease")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-    {
-        let _ = tx.send(UpdateEvent::UpToDate);
-        return;
+            .unwrap_or(false);
+        let Some(tag) = item.get("tag_name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(ver) = parse_semver(tag) else {
+            continue;
+        };
+        let Some(info) = extract_release_info(item, is_pre) else {
+            continue;
+        };
+
+        if is_pre {
+            if latest_pre.as_ref().map(|(v, _)| ver > *v).unwrap_or(true) {
+                latest_pre = Some((ver, info));
+            }
+        } else if latest_official
+            .as_ref()
+            .map(|(v, _)| ver > *v)
+            .unwrap_or(true)
+        {
+            latest_official = Some((ver, info));
+        }
     }
 
-    let tag = match json.get("tag_name").and_then(|v| v.as_str()) {
-        Some(t) if !t.is_empty() => t.to_string(),
-        _ => {
-            let _ = tx.send(UpdateEvent::Error("Missing release tag.".into()));
+    let Some(local_ver) = parse_semver(env!("CARGO_PKG_VERSION")) else {
+        let _ = tx.send(UpdateEvent::Error("Invalid local version.".into()));
+        return;
+    };
+    let local_is_pre = is_current_prerelease();
+
+    // 1. Official release always takes priority: newer version, or same version promoted from -test.
+    if let Some((off_ver, off_info)) = &latest_official {
+        if *off_ver > local_ver || (*off_ver == local_ver && local_is_pre) {
+            let _ = tx.send(UpdateEvent::OfficialAvailable(off_info.clone()));
             return;
         }
-    };
-
-    if !is_newer(&tag, env!("CARGO_PKG_VERSION")) {
-        let _ = tx.send(UpdateEvent::UpToDate);
-        return;
     }
 
-    let assets = match json.get("assets").and_then(|v| v.as_array()) {
-        Some(a) => a,
-        None => {
-            let _ = tx.send(UpdateEvent::Error("Release contains no assets.".into()));
+    // 2. If a strictly newer pre-release exists, offer it as an opt-in test update.
+    if let Some((pre_ver, pre_info)) = &latest_pre {
+        if *pre_ver > local_ver {
+            let _ = tx.send(UpdateEvent::PrereleaseAvailable(pre_info.clone()));
             return;
         }
-    };
-
-    let want_asset = expected_asset_name();
-    let mut asset_url: Option<String> = None;
-    let mut checksums_url: Option<String> = None;
-
-    for item in assets {
-        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let url = item
-            .get("browser_download_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if name == want_asset {
-            asset_url = Some(url.to_string());
-        } else if name == "SHA256SUMS.txt" {
-            checksums_url = Some(url.to_string());
-        }
     }
 
-    let (Some(asset_url), Some(checksums_url)) = (asset_url, checksums_url) else {
-        let _ = tx.send(UpdateEvent::Error(format!(
-            "Release {} is missing {} or SHA256SUMS.txt.",
-            tag, want_asset
-        )));
-        return;
-    };
-
-    if let Err(err) = validate_https_url(&asset_url).and_then(|_| validate_https_url(&checksums_url))
-    {
-        let _ = tx.send(UpdateEvent::Error(err));
+    // 3. Running a pre-release ahead of the latest official release: up to date, optional rollback.
+    if local_is_pre {
+        let official_rollback = latest_official
+            .filter(|(off_ver, _)| *off_ver < local_ver)
+            .map(|(_, info)| info);
+        let _ = tx.send(UpdateEvent::OnPrereleaseAhead {
+            official: official_rollback,
+        });
         return;
     }
 
-    let body = json.get("body").and_then(|v| v.as_str()).unwrap_or("");
-    let version = tag.trim_start_matches(['v', 'V']).to_string();
-    let _ = tx.send(UpdateEvent::Available(ReleaseInfo {
-        version,
-        tag,
-        notes: compact_notes(body),
-        asset_name: want_asset.to_string(),
-        asset_url,
-        checksums_url,
-    }));
+    let _ = tx.send(UpdateEvent::UpToDate);
 }
 
 fn parse_expected_sha256(checksums: &str, filename: &str) -> Option<String> {
@@ -319,7 +380,10 @@ fn download_verified_file(
         .iter()
         .map(|b| format!("{:02x}", b))
         .collect();
-    if !constant_time_eq(actual.as_bytes(), expected_sha256.to_ascii_lowercase().as_bytes()) {
+    if !constant_time_eq(
+        actual.as_bytes(),
+        expected_sha256.to_ascii_lowercase().as_bytes(),
+    ) {
         let _ = fs::remove_file(dest);
         return Err("Checksum verification failed. Update aborted.".into());
     }
@@ -524,7 +588,7 @@ pub fn cleanup_old_binary() {
 pub fn write_installed_version() {
     if let Ok(dir) = storage::directory() {
         let ver_path = dir.join("version.txt");
-        let current = env!("CARGO_PKG_VERSION");
+        let current = current_stored_version();
         let needs_write = fs::read_to_string(&ver_path)
             .map(|s| s.trim() != current)
             .unwrap_or(true);

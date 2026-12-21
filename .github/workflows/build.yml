@@ -93,6 +93,9 @@ jobs:
 
     timeout-minutes: 90
 
+    env:
+      NETRACKER_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+
     strategy:
       fail-fast: false
 

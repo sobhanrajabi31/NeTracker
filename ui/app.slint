@@ -448,12 +448,14 @@ export component AppWindow inherits Window {
     in-out property <string> since-text: "Starting monitor...";
     in-out property <string> version-text: "v0.3.10";
     in-out property <string> about-version-text: "v0.3.10";
-    in-out property <int> update-status: 0; // 0=idle, 1=checking, 2=up-to-date, 3=available, 4=downloading, 5=installing, 6=error
+    in-out property <int> update-status: 0; // 0=idle, 1=checking, 2=up-to-date, 3=official available, 4=downloading, 5=installing, 6=error, 7=prerelease available, 8=on prerelease ahead
     in-out property <string> update-latest-version: "";
+    in-out property <string> update-official-version: "";
     in-out property <string> update-notes: "";
     in-out property <float> update-progress: 0.0;
     in-out property <string> update-error: "";
     in-out property <bool> update-modal-open: false;
+    in-out property <bool> update-modal-is-prerelease: false;
     in-out property <string> backend-text: "Windows ETW";
     in-out property <string> data-folder-text: "";
     in-out property <string> repo-url: "https://github.com/sobhanrajabi31/NeTracker";
@@ -512,6 +514,7 @@ export component AppWindow inherits Window {
     callback open-data-folder();
     callback check-for-updates();
     callback install-update();
+    callback install-rollback();
     callback dismiss-update-modal();
     callback toggle-focus(bool);
     callback focus-add-exe();
@@ -2361,6 +2364,44 @@ export component AppWindow inherits Window {
                                             text-clr: c-danger;
                                             clicked => { root.check-for-updates(); }
                                         }
+
+                                        if update-status == 7: HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: "Up to date";
+                                                color: c-green;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                            ActionButton {
+                                                label: "Check again";
+                                                bg-color: c-bg;
+                                                bg-hover: c-raised;
+                                                border-clr: c-line;
+                                                text-clr: c-text;
+                                                clicked => { root.check-for-updates(); }
+                                            }
+                                        }
+
+                                        if update-status == 8: HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: "Up to date (Pre-release)";
+                                                color: c-green;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                            ActionButton {
+                                                label: "Check again";
+                                                bg-color: c-bg;
+                                                bg-hover: c-raised;
+                                                border-clr: c-line;
+                                                text-clr: c-text;
+                                                clicked => { root.check-for-updates(); }
+                                            }
+                                        }
                                     }
 
                                     if update-status == 6 && update-error != "": Text {
@@ -2368,6 +2409,64 @@ export component AppWindow inherits Window {
                                         color: c-danger;
                                         font-size: 11px;
                                         wrap: word-wrap;
+                                    }
+
+                                    if update-status == 7: Rectangle {
+                                        border-radius: 10px;
+                                        background: dark-mode ? #231D10 : #FEF7E6;
+                                        border-width: 1px;
+                                        border-color: dark-mode ? #6B4F12 : #F2D08A;
+                                        HorizontalLayout {
+                                            padding: 10px;
+                                            spacing: 10px;
+                                            alignment: space-between;
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: "Test pre-release " + update-latest-version + " is available. It may contain bugs — want to try it?";
+                                                color: dark-mode ? #F5C96B : #8A5A00;
+                                                font-size: 11px;
+                                                wrap: word-wrap;
+                                                vertical-alignment: center;
+                                            }
+                                            ActionButton {
+                                                label: "Try pre-release";
+                                                bg-color: c-bg;
+                                                bg-hover: c-raised;
+                                                border-clr: dark-mode ? #8A6518 : #E0B252;
+                                                text-clr: dark-mode ? #F5C96B : #8A5A00;
+                                                y: (parent.height - self.height) / 2;
+                                                clicked => { root.install-update(); }
+                                            }
+                                        }
+                                    }
+
+                                    if update-status == 8 && update-official-version != "": Rectangle {
+                                        border-radius: 10px;
+                                        background: c-bg;
+                                        border-width: 1px;
+                                        border-color: c-line;
+                                        HorizontalLayout {
+                                            padding: 10px;
+                                            spacing: 10px;
+                                            alignment: space-between;
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: "You are on a test build ahead of official release " + update-official-version + ".";
+                                                color: c-muted;
+                                                font-size: 11px;
+                                                wrap: word-wrap;
+                                                vertical-alignment: center;
+                                            }
+                                            ActionButton {
+                                                label: "Switch to official";
+                                                bg-color: c-surface;
+                                                bg-hover: c-raised;
+                                                border-clr: c-line;
+                                                text-clr: c-text;
+                                                y: (parent.height - self.height) / 2;
+                                                clicked => { root.install-rollback(); }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -2561,16 +2660,32 @@ export component AppWindow inherits Window {
                         spacing: 2px;
                         alignment: center;
                         Text {
-                            text: "Update available";
+                            text: update-modal-is-prerelease ? "Test pre-release available" : "Update available";
                             color: c-text;
                             font-size: 16px;
                             font-weight: 600;
                         }
                         Text {
                             text: version-text + "  →  " + update-latest-version;
-                            color: c-green;
+                            color: update-modal-is-prerelease ? (dark-mode ? #F5C96B : #8A5A00) : c-green;
                             font-size: 12px;
                             font-weight: 600;
+                        }
+                    }
+                }
+
+                if update-modal-is-prerelease: Rectangle {
+                    border-radius: 10px;
+                    background: dark-mode ? #231D10 : #FEF7E6;
+                    border-width: 1px;
+                    border-color: dark-mode ? #6B4F12 : #F2D08A;
+                    HorizontalLayout {
+                        padding: 10px;
+                        Text {
+                            text: "This is a test build and may contain bugs. Would you like to try it?";
+                            color: dark-mode ? #F5C96B : #8A5A00;
+                            font-size: 11px;
+                            wrap: word-wrap;
                         }
                     }
                 }
@@ -2632,7 +2747,7 @@ export component AppWindow inherits Window {
                     alignment: end;
                     spacing: 8px;
                     if update-status != 5: ActionButton {
-                        label: "Later";
+                        label: update-modal-is-prerelease ? "Stay on official" : "Later";
                         bg-color: c-bg;
                         bg-hover: c-raised;
                         border-clr: c-line;
@@ -2640,7 +2755,7 @@ export component AppWindow inherits Window {
                         clicked => { root.dismiss-update-modal(); }
                     }
                     if update-status != 4 && update-status != 5: ActionButton {
-                        label: update-status == 6 ? "Retry install" : "Install update";
+                        label: update-status == 6 ? "Retry install" : (update-modal-is-prerelease ? "Try pre-release" : "Install update");
                         bg-color: c-green;
                         bg-hover: c-green;
                         border-clr: c-green;
