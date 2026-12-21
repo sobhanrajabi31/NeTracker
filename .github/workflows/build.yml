@@ -386,6 +386,34 @@ jobs:
             echo "$NOTES"
           } > release_notes.md
 
+      - name: Delete matching pre-release before official release
+        if: needs.version.outputs.prerelease == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          PREFIX="v${VERSION}-"
+          MATCHING_TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
+            | jq -r --arg prefix "$PREFIX" '.[] | select(.isPrerelease and (.tagName | startswith($prefix))) | .tagName')
+
+          if [ -n "$MATCHING_TAGS" ]; then
+            while IFS= read -r PRE_TAG; do
+              [ -z "$PRE_TAG" ] && continue
+              echo "Deleting pre-release and tag ${PRE_TAG} before publishing v${VERSION}..."
+              gh release delete "$PRE_TAG" --cleanup-tag --yes
+            done <<< "$MATCHING_TAGS"
+          else
+            echo "No matching pre-release found for v${VERSION}."
+          fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}-test" >/dev/null 2>&1; then
+            echo "Deleting leftover pre-release tag v${VERSION}-test..."
+            git push origin --delete "v${VERSION}-test" || true
+          fi
+
       - name: Publish Tag & GitHub Release
         shell: bash
         env:

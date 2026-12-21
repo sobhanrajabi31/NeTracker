@@ -7,6 +7,7 @@ All notable changes to NeTracker follow [Semantic Versioning](https://semver.org
 - **Single instance (`src/single_instance.rs`, `src/main.rs`):** Bind loopback `127.0.0.1:47391` on startup so launching NeTracker again signals the running instance to show and focus its window (even when minimized or in the system tray) and exits immediately.
 - **ETW message cleanup (`src/platform/windows.rs`):** Remove the duplicate-session error branch (`183`) superseded by single-instance enforcement.
 - **Linux tray unminimize (`src/main.rs`):** Toggle window visibility and refocus inside `with_winit_window` before `ui.show()`/`apply_linux_min_size` so tray `Open` restores minimized windows on X11/Wayland.
+- **Pre-release cleanup on official release (`.github/workflows/build.yml`):** Automatically delete any matching `v<version>-*` pre-release and tag in the `release` job after all builds/tests pass and immediately before publishing the official `v<version>` release.
 
 ## [0.3.8] - 2026-12-21
 
