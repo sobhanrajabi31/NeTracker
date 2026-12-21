@@ -2,6 +2,10 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.8] - 2026-12-21
+
+- **Linux X11/XWayland default backend (`src/main.rs`, `src/config.rs`, `ui/app.slint`):** Auto-enable `WINIT_UNIX_BACKEND=x11` on Linux when X11/XWayland (`DISPLAY`) is available (default `prefer_x11: true`) and add a Linux-only Settings toggle (`Use X11 backend (XWayland)`) taking effect after restart. Windows and macOS remain unchanged.
+
 ## [0.3.7] - 2026-12-20
 
 - **Focus Mode (`native/focus_windows.cpp`, `src/focus.rs`, `build.rs`):** Windows-only dynamic WFP allowlist (`FWPM_SESSION_FLAG_DYNAMIC`) that blocks all outbound/inbound traffic except selected `.exe` files, loopback, DNS (`53`), and DHCP (`67`/`68`/`546`/`547`); crash-safe cleanup on close/exit.

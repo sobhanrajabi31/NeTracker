@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -13,6 +17,8 @@ pub struct Config {
     pub window_height: Option<u32>,
     pub window_maximized: bool,
     pub focus_apps: Vec<String>,
+    #[serde(default = "default_true")]
+    pub prefer_x11: bool,
 }
 
 impl Default for Config {
@@ -28,6 +34,7 @@ impl Default for Config {
             window_height: None,
             window_maximized: false,
             focus_apps: Vec::new(),
+            prefer_x11: true,
         }
     }
 }

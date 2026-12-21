@@ -46,6 +46,23 @@ struct UiState {
     toast_timer: Timer,
 }
 
+fn is_linux() -> bool {
+    cfg!(all(unix, not(target_os = "macos")))
+}
+
+fn x11_available() -> bool {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::env::var_os("DISPLAY")
+            .map(|v| !v.is_empty())
+            .unwrap_or(false)
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        false
+    }
+}
+
 fn backend_name() -> &'static str {
     if cfg!(target_os = "windows") {
         "Windows ETW"
@@ -367,6 +384,9 @@ fn sync_settings_props(ui: &AppWindow, state: &UiState) {
     ui.set_close_to_tray(state.config.close_to_tray);
     ui.set_start_minimized(state.config.start_minimized);
     ui.set_tray_available(state.tray_available);
+    ui.set_is_linux(is_linux());
+    ui.set_x11_available(x11_available());
+    ui.set_prefer_x11(state.config.prefer_x11);
 }
 
 fn show_and_focus(ui: &AppWindow) {
@@ -414,6 +434,13 @@ fn main() -> Result<(), slint::PlatformError> {
     let mut config = storage::load::<Config>("config.json").unwrap_or_default();
     config.validate();
     config.start_with_system = autostart::is_enabled();
+
+    // On Linux, default to X11/XWayland backend when supported to avoid
+    // Wayland frameless resize and stuck-cursor quirks.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if config.prefer_x11 && x11_available() && std::env::var_os("WINIT_UNIX_BACKEND").is_none() {
+        std::env::set_var("WINIT_UNIX_BACKEND", "x11");
+    }
 
     let tray_controller = match tray::TrayController::setup() {
         Ok(ctrl) => Some(ctrl),
@@ -671,6 +698,28 @@ fn main() -> Result<(), slint::PlatformError> {
                 match storage::save("config.json", &s.config) {
                     Ok(()) => ui.set_settings_error("".into()),
                     Err(err) => ui.set_settings_error(err.into()),
+                }
+                sync_settings_props(&ui, &s);
+            }
+        });
+    }
+
+    // Instant save: prefer X11 backend (Linux only)
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_toggle_prefer_x11(move |enabled| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                s.config.prefer_x11 = enabled;
+                match storage::save("config.json", &s.config) {
+                    Ok(()) => {
+                        ui.set_settings_error("".into());
+                        show_toast(&ui, &mut s, "Restart NeTracker to apply backend change");
+                    }
+                    Err(err) => {
+                        ui.set_settings_error(err.into());
+                    }
                 }
                 sync_settings_props(&ui, &s);
             }

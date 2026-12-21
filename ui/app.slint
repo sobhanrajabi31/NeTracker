@@ -477,6 +477,9 @@ export component AppWindow inherits Window {
     in-out property <bool> close-to-tray: false;
     in-out property <bool> start-minimized: false;
     in-out property <bool> tray-available: false;
+    in-out property <bool> is-linux: false;
+    in-out property <bool> x11-available: false;
+    in-out property <bool> prefer-x11: true;
     in-out property <bool> reset-confirm: false;
     in-out property <string> settings-error: "";
 
@@ -493,6 +496,7 @@ export component AppWindow inherits Window {
     callback toggle-startup(bool);
     callback toggle-close-to-tray(bool);
     callback toggle-start-minimized(bool);
+    callback toggle-prefer-x11(bool);
     callback reset-usage();
     callback chart-hover(float);
     callback chart-resized();
@@ -1925,6 +1929,32 @@ export component AppWindow inherits Window {
                                         thumb-on: c-on-accent;
                                         y: (parent.height - self.height) / 2;
                                         toggled(v) => { root.toggle-start-minimized(v); }
+                                    }
+                                }
+
+                                if is-linux: HorizontalLayout {
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Use X11 backend (XWayland)"; color: c-text; font-size: 13px; }
+                                        Text {
+                                            text: x11-available
+                                                ? "Improves window resizing and cursor behavior on Wayland. Takes effect after restart."
+                                                : "X11 / XWayland is not available in this session.";
+                                            color: c-muted;
+                                            font-size: 11px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    ToggleSwitch {
+                                        checked: prefer-x11;
+                                        enabled: x11-available;
+                                        track-off: c-line;
+                                        track-on: c-green;
+                                        thumb-off: c-muted;
+                                        thumb-on: c-on-accent;
+                                        y: (parent.height - self.height) / 2;
+                                        toggled(v) => { root.toggle-prefer-x11(v); }
                                     }
                                 }
 
