@@ -1,4 +1,4 @@
-# NeTracker `v0.3.5`
+# NeTracker `v0.3.7`
 
 **See where your data goes.**
 
