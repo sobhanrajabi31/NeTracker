@@ -245,11 +245,11 @@ jobs:
 
   build-macos:
     name: ${{ matrix.name }}
-    needs: version
+    needs: [version, release]
 
     runs-on: ${{ matrix.runner }}
 
-    timeout-minutes: 5
+    timeout-minutes: 12
 
     env:
       NETRACKER_PRERELEASE: ${{ needs.version.outputs.prerelease }}

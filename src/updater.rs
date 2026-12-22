@@ -21,6 +21,7 @@ const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024; // 1 MB
 const MAX_ASSET_BYTES: u64 = 100 * 1024 * 1024; // 100 MB
 const STREAM_BUF_SIZE: usize = 64 * 1024; // 64 KB
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct ReleaseInfo {
     pub version: String,

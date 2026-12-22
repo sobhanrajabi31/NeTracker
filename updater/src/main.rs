@@ -1,7 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, IsTerminal, Read, Write},
+    io::{self, Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
     process::Command,
@@ -443,6 +443,7 @@ fn enable_ansi_colors() {}
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn maybe_relaunch_in_terminal(raw: &[String]) -> bool {
+    use std::io::IsTerminal;
     if io::stdout().is_terminal() || raw.iter().any(|a| a == "--in-terminal") {
         return false;
     }
