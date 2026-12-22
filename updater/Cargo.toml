@@ -1,0 +1,23 @@
+[package]
+name = "netracker-updater"
+version = "0.3.10"
+edition = "2021"
+description = "Standalone updater for NeTracker"
+license = "MIT"
+build = "build.rs"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dependencies]
+directories = "6"
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+flate2 = "1"
+tar = "0.4"

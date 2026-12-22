@@ -648,7 +648,7 @@ fn run_interactive() -> Result<(), String> {
                 env!("CARGO_PKG_VERSION").to_string()
             }
         });
-    let local_is_pre = installed_raw.contains('-') || env!("NETRACKER_IS_PRERELEASE") == "true";
+    let local_is_pre = installed_raw.contains('-');
     let local_ver = parse_semver(&installed_raw);
 
     println!("  {C_MUTED}Target:{C_RESET}  {}", target.display());

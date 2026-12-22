@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "updater"]
+
 [package]
 name = "netracker"
 version = "0.3.10"
@@ -9,10 +12,6 @@ build = "build.rs"
 [[bin]]
 name = "netracker"
 path = "src/main.rs"
-
-[[bin]]
-name = "netracker-updater"
-path = "src/bin/netracker_updater.rs"
 
 [build-dependencies]
 slint-build = "1.9"
@@ -36,12 +35,9 @@ sha2 = "0.10"
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 tray-icon = "0.19"
-zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 ksni = "0.2"
-flate2 = "1"
-tar = "0.4"
 
 [profile.release]
 opt-level = 3
