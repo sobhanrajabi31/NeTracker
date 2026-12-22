@@ -2,20 +2,23 @@
 
 **See where your data goes.**
 
-A lightweight, privacy-first, real-time network usage monitor for Windows, macOS and Linux.
+A lightweight, privacy-first network monitor with gaming Focus Mode for Windows, macOS, and Linux — cut silent background traffic and ping spikes.
 
 `Rust` · `Cross-platform` · `Open Source` · `No Telemetry` · `No Background Services`
 
 ## Overview
 
-NeTracker tracks per-application download and upload traffic locally with zero cloud sync, analytics, or persistent daemons. Built in pure Rust with native Slint `1.9` UI (no WebView2/WebKitGTK), it runs a background monitoring thread only while the app is open.
+Windows services, updaters, and background apps often download or upload silently, spiking ping in online games and saturating bandwidth. NeTracker monitors per-application traffic locally with zero cloud sync, analytics, or persistent daemons — and adds Windows **Focus Mode** (WFP) to restrict internet access to your active game profile and shared **Always Allowed** apps. Built in pure Rust with native Slint `1.9` UI (no WebView2/WebKitGTK), it runs only while the app is open.
 
 ## Features
 
+- **Gaming Focus Mode & Low-Ping Control (Windows):** **Stops silent background downloads and uploads from Windows services, updaters, and idle apps that cause lag and ping spikes in online games.** Uses crash-safe kernel WFP dynamic sessions (`FWPM_SESSION_FLAG_DYNAMIC`) so only your active per-game profile and shared **Always Allowed** apps (e.g. Discord, TeamSpeak) keep internet access, with two-tier QoS DSCP priority (`46`/`40`/`34`/`30` for the active profile; `26`/`18`/`14`/`10` for `Always Allowed`). All firewall filters clear automatically on exit or crash.
 - Live per-application download/upload counters and smooth HiDPI 60s bandwidth chart with hover tooltip
-- Responsive 4-tab layout (`Overview`, `Applications`, `Settings`, `About`): sidebar on wide screens, bottom bar when narrow
+- Responsive 5-tab layout (`Overview`, `Applications`, `Focus`, `Settings`, `About`): sidebar on wide screens, bottom bar when narrow
 - Expandable per-application breakdown rows (down/up share, live rates, process name)
 - Daily usage statistics stored locally with screen-aware default sizing and persisted window state
+- Cross-platform system tray, start on boot, and single-instance window wake
+- Built-in auto-updater (`NeTracker-Updater`) with HTTPS host allowlisting, `SHA256SUMS.txt` verification, official/pre-release channels, and silent or interactive terminal modes
 - Dark and light themes with vector branding
 - Independent monitoring thread; stops completely on exit
 - No WebView2/WebKitGTK, persistent service, cloud sync, or telemetry
@@ -99,11 +102,11 @@ Requires Rust stable and platform Slint/fontconfig/windowing prerequisites.
 # Ubuntu runtime dependency
 sudo apt install nethogs
 
-# Build release binary
-cargo build --release
+# Build release binaries
+cargo build --release --workspace
 
 # Run tests
-cargo test
+cargo test --workspace
 ```
 
 ## Limitations
