@@ -194,11 +194,11 @@ jobs:
 
           Copy-Item `
             "target/${{ matrix.target }}/release/netracker.exe" `
-            "package/Netracker.exe"
+            "package/NeTracker.exe"
 
           Copy-Item `
             "target/${{ matrix.target }}/release/netracker-updater.exe" `
-            "package/netracker-updater.exe"
+            "package/NeTracker-Updater.exe"
 
           Copy-Item README.md package/
           Copy-Item LICENSE package/

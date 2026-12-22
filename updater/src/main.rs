@@ -178,8 +178,8 @@ fn replace_windows(target: &Path, staged: &Path) -> Result<(), String> {
     let target_dir = target
         .parent()
         .ok_or_else(|| "Invalid target directory.".to_string())?;
-    let tmp_app = target_dir.join(".Netracker.exe.new");
-    let tmp_updater = target_dir.join(".netracker-updater.exe.new");
+    let tmp_app = target_dir.join(".NeTracker.exe.new");
+    let tmp_updater = target_dir.join(".NeTracker-Updater.exe.new");
     let _ = fs::remove_file(&tmp_app);
     let _ = fs::remove_file(&tmp_updater);
 
@@ -259,7 +259,7 @@ fn replace_windows(target: &Path, staged: &Path) -> Result<(), String> {
     }
 
     if tmp_updater.is_file() {
-        let updater_dest = target_dir.join("netracker-updater.exe");
+        let updater_dest = target_dir.join("NeTracker-Updater.exe");
         if fs::rename(&tmp_updater, updater_dest).is_err() {
             let _ = fs::remove_file(&tmp_updater);
         }
@@ -568,11 +568,11 @@ fn locate_target_app() -> Result<PathBuf, String> {
 
     #[cfg(target_os = "windows")]
     {
-        let p = dir.join("Netracker.exe");
+        let p = dir.join("NeTracker.exe");
         if p.is_file() {
             return Ok(p);
         }
-        Err("Netracker.exe not found in the same folder as netracker-updater.exe.".into())
+        Err("NeTracker.exe not found in the same folder as NeTracker-Updater.exe.".into())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

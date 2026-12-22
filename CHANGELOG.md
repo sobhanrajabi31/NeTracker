@@ -8,7 +8,7 @@ All notable changes to NeTracker follow [Semantic Versioning](https://semver.org
 - **Official & pre-release channels (`src/updater.rs`, `updater/src/main.rs`, `ui/app.slint`, `build.rs`):** Append `-test` to pre-release versions in About, compare SemVer ignoring `-test` to prevent false downgrades, fix `local_is_pre` detection after rollback to official releases, offer opt-in trial warnings for newer pre-releases, allow optional rollback from a pre-release to the latest official release, and support both `.zip` and legacy `.exe` assets on Windows.
 - **Graceful `exit_for_update` handoff (`src/single_instance.rs`, `src/main.rs`):** Per-process 128-bit loopback token lets the updater ask NeTracker to save state, release WFP/ETW handles, and exit cleanly before file replacement.
 - **About & startup update UI (`ui/app.slint`, `build.rs`, `src/main.rs`):** Embed short Git commit hash next to the version in About (`v0.3.10 (<sha>)`), add animated `Check for updates` / `Install` / progress / error states inline in About, and show a tray-aware startup update modal only when the window is visible.
-- **CI packaging (`.github/workflows/build.yml`, `README.md`):** Package Windows as a single `Netracker-Windows-x64.zip` bundling `Netracker.exe` and `netracker-updater.exe` (matching Linux/macOS archives) and include all 5 artifacts in `SHA256SUMS.txt`.
+- **CI packaging (`.github/workflows/build.yml`, `README.md`):** Package Windows as a single `Netracker-Windows-x64.zip` bundling `NeTracker.exe` and `NeTracker-Updater.exe` (matching Linux/macOS archives) and include all 5 artifacts in `SHA256SUMS.txt`.
 
 ## [0.3.9] - 2026-12-21
 

@@ -34,7 +34,7 @@ Download the latest archive for your platform from [Releases](https://github.com
 
 ### Windows
 
-Extract `Netracker-Windows-x64.zip` and run `Netracker.exe` — no installer or WebView2 required (`netracker-updater.exe` is included in the same folder for automatic and standalone updates). If ETW monitoring is denied, right-click `Netracker.exe` and choose **Run as administrator**.
+Extract `Netracker-Windows-x64.zip` and run `NeTracker.exe` — no installer or WebView2 required (`NeTracker-Updater.exe` is included in the same folder for automatic and standalone updates). If ETW monitoring is denied, right-click `NeTracker.exe` and choose **Run as administrator**.
 
 ### Linux (Ubuntu / Debian)
 

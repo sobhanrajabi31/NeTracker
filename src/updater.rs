@@ -76,7 +76,7 @@ fn asset_candidates() -> &'static [&'static str] {
 
 fn updater_bin_name() -> &'static str {
     if cfg!(target_os = "windows") {
-        "netracker-updater.exe"
+        "NeTracker-Updater.exe"
     } else {
         "netracker-updater"
     }
