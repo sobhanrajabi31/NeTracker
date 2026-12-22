@@ -37,7 +37,9 @@ struct CleanupGuard {
 
 impl Drop for CleanupGuard {
     fn drop(&mut self) {
-        if !self.dir.as_os_str().is_empty() && self.dir.exists() {
+        if self.dir.file_name().and_then(|n| n.to_str()) == Some("update-staging")
+            && self.dir.exists()
+        {
             let _ = fs::remove_dir_all(&self.dir);
         }
     }
@@ -258,7 +260,9 @@ fn replace_windows(target: &Path, staged: &Path) -> Result<(), String> {
 
     if tmp_updater.is_file() {
         let updater_dest = target_dir.join("netracker-updater.exe");
-        let _ = fs::rename(&tmp_updater, updater_dest);
+        if fs::rename(&tmp_updater, updater_dest).is_err() {
+            let _ = fs::remove_file(&tmp_updater);
+        }
     }
 
     let _ = Command::new(target).spawn();
