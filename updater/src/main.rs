@@ -546,7 +546,7 @@ fn parse_expected_sha256(checksums: &str, filename: &str) -> Option<String> {
 }
 
 fn data_directory() -> PathBuf {
-    directories::ProjectDirs::from("app", "netracker", "NeTracker")
+    directories::ProjectDirs::from("app", "Netracker", "Netracker")
         .map(|d| d.data_local_dir().to_path_buf())
         .unwrap_or_else(std::env::temp_dir)
 }
@@ -635,6 +635,50 @@ fn draw_progress(downloaded: u64, total: u64) {
     let _ = io::stdout().flush();
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum UpdateDecision<T> {
+    OfficialUpdate(T),
+    PrereleaseUpdate(T),
+    PrereleaseRollback(T),
+    UpToDate,
+}
+
+fn decide_update<T: Clone>(
+    local_ver: Option<(u64, u64, u64)>,
+    local_is_pre: bool,
+    latest_official: Option<((u64, u64, u64), T)>,
+    latest_pre: Option<((u64, u64, u64), T)>,
+) -> UpdateDecision<T> {
+    // 1. Official release higher than current (or same version promoted from -test)
+    if let Some((off_ver, off_val)) = &latest_official {
+        if local_ver
+            .map(|lv| *off_ver > lv || (*off_ver == lv && local_is_pre))
+            .unwrap_or(true)
+        {
+            return UpdateDecision::OfficialUpdate(off_val.clone());
+        }
+    }
+
+    // 2. Test pre-release strictly higher than current
+    if let Some((pre_ver, pre_val)) = &latest_pre {
+        if local_ver.map(|lv| *pre_ver > lv).unwrap_or(false) {
+            return UpdateDecision::PrereleaseUpdate(pre_val.clone());
+        }
+    }
+
+    // 3. No higher official or test release: if currently on a test pre-release, offer rollback to latest official
+    if local_is_pre {
+        if let Some((off_ver, off_val)) = latest_official {
+            if local_ver.map(|lv| off_ver < lv).unwrap_or(false) {
+                return UpdateDecision::PrereleaseRollback(off_val);
+            }
+        }
+    }
+
+    // 4. Official and no higher release: strictly up to date (never offer rollback)
+    UpdateDecision::UpToDate
+}
+
 fn run_interactive() -> Result<(), String> {
     enable_ansi_colors();
     print_banner();
@@ -713,95 +757,63 @@ fn run_interactive() -> Result<(), String> {
         }
     }
 
-    let selected = if let Some((off_ver, off_choice)) = &latest_official {
-        if local_ver
-            .map(|lv| *off_ver > lv || (*off_ver == lv && local_is_pre))
-            .unwrap_or(true)
-        {
+    let decision = decide_update(local_ver, local_is_pre, latest_official, latest_pre);
+    let (tag, want_asset, asset_url, checksums_url) = match decision {
+        UpdateDecision::OfficialUpdate(choice) => {
             println!(
                 "  {C_GREEN}✓{C_RESET} Official release available: {C_BOLD}{}{C_RESET}",
-                off_choice.0
+                choice.0
             );
-            Some(off_choice.clone())
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    let (tag, want_asset, asset_url, checksums_url) = if let Some(choice) = selected {
-        choice
-    } else if let Some((pre_ver, pre_choice)) = &latest_pre {
-        if local_ver.map(|lv| *pre_ver > lv).unwrap_or(false) {
-            println!("  {C_GREEN}✓{C_RESET} Official channel is up to date.");
-            println!(
-                "  {C_YELLOW}!{C_RESET} Test pre-release {C_BOLD}{}{C_RESET} is available and may contain bugs.",
-                pre_choice.0
-            );
-            if prompt_yes_no(&format!("Try test pre-release {}?", pre_choice.0)) {
-                pre_choice.clone()
+            if prompt_yes_no(&format!("Download and install official {}?", choice.0)) {
+                choice
             } else {
                 println!("  {C_MUTED}Cancelled. Staying on current version.{C_RESET}");
                 return Ok(());
             }
-        } else if local_is_pre {
+        }
+        UpdateDecision::PrereleaseUpdate(choice) => {
+            println!("  {C_GREEN}✓{C_RESET} Official channel is up to date.");
+            println!(
+                "  {C_YELLOW}!{C_RESET} Test pre-release {C_BOLD}{}{C_RESET} is available and may contain bugs.",
+                choice.0
+            );
+            if prompt_yes_no(&format!("Try test pre-release {}?", choice.0)) {
+                choice
+            } else {
+                println!("  {C_MUTED}Cancelled. Staying on current version.{C_RESET}");
+                return Ok(());
+            }
+        }
+        UpdateDecision::PrereleaseRollback(choice) => {
             println!(
                 "  {C_GREEN}✓{C_RESET} Already up to date (test pre-release {C_BOLD}v{}{C_RESET}).",
                 installed_raw
             );
-            if let Some((off_ver, off_choice)) = &latest_official {
-                if local_ver.map(|lv| *off_ver < lv).unwrap_or(false) {
-                    println!(
-                        "  {C_MUTED}Latest official release is {}. You can roll back if needed.{C_RESET}",
-                        off_choice.0
-                    );
-                    if prompt_yes_no(&format!("Switch back to official {}?", off_choice.0)) {
-                        off_choice.clone()
-                    } else {
-                        return Ok(());
-                    }
-                } else {
-                    return Ok(());
-                }
-            } else {
-                return Ok(());
-            }
-        } else {
             println!(
-                "  {C_GREEN}✓{C_RESET} Already up to date ({C_BOLD}v{}{C_RESET}).",
-                installed_raw
+                "  {C_MUTED}Latest official release is {}. You can roll back if needed.{C_RESET}",
+                choice.0
             );
-            return Ok(());
-        }
-    } else if local_is_pre {
-        println!(
-            "  {C_GREEN}✓{C_RESET} Already up to date (test pre-release {C_BOLD}v{}{C_RESET}).",
-            installed_raw
-        );
-        if let Some((off_ver, off_choice)) = &latest_official {
-            if local_ver.map(|lv| *off_ver < lv).unwrap_or(false) {
-                println!(
-                    "  {C_MUTED}Latest official release is {}. You can roll back if needed.{C_RESET}",
-                    off_choice.0
-                );
-                if prompt_yes_no(&format!("Switch back to official {}?", off_choice.0)) {
-                    off_choice.clone()
-                } else {
-                    return Ok(());
-                }
+            if prompt_yes_no(&format!("Switch back to official {}?", choice.0)) {
+                choice
             } else {
+                println!("  {C_MUTED}Cancelled. Staying on current version.{C_RESET}");
                 return Ok(());
             }
-        } else {
+        }
+        UpdateDecision::UpToDate => {
+            if local_is_pre {
+                println!(
+                    "  {C_GREEN}✓{C_RESET} Already up to date (test pre-release {C_BOLD}v{}{C_RESET}).",
+                    installed_raw
+                );
+            } else {
+                println!(
+                    "  {C_GREEN}✓{C_RESET} Already up to date ({C_BOLD}v{}{C_RESET}).",
+                    installed_raw
+                );
+            }
             return Ok(());
         }
-    } else {
-        println!(
-            "  {C_GREEN}✓{C_RESET} Already up to date ({C_BOLD}v{}{C_RESET}).",
-            installed_raw
-        );
-        return Ok(());
     };
 
     validate_https_url(&asset_url)?;
@@ -985,4 +997,86 @@ fn main() {
         }
     }
     countdown_and_exit(5);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn official_update_takes_priority() {
+        let d = decide_update(
+            Some((0, 3, 9)),
+            false,
+            Some(((0, 3, 10), "v0.3.10")),
+            Some(((0, 3, 11), "v0.3.11-test")),
+        );
+        assert_eq!(d, UpdateDecision::OfficialUpdate("v0.3.10"));
+    }
+
+    #[test]
+    fn test_promoted_to_same_official_updates() {
+        let d = decide_update(
+            Some((0, 3, 10)),
+            true,
+            Some(((0, 3, 10), "v0.3.10")),
+            Some(((0, 3, 10), "v0.3.10-test")),
+        );
+        assert_eq!(d, UpdateDecision::OfficialUpdate("v0.3.10"));
+    }
+
+    #[test]
+    fn official_sees_newer_prerelease() {
+        let d = decide_update(
+            Some((0, 3, 9)),
+            false,
+            Some(((0, 3, 9), "v0.3.9")),
+            Some(((0, 3, 10), "v0.3.10-test")),
+        );
+        assert_eq!(d, UpdateDecision::PrereleaseUpdate("v0.3.10-test"));
+    }
+
+    #[test]
+    fn prerelease_sees_newer_prerelease() {
+        let d = decide_update(
+            Some((0, 3, 10)),
+            true,
+            Some(((0, 3, 9), "v0.3.9")),
+            Some(((0, 3, 11), "v0.3.11-test")),
+        );
+        assert_eq!(d, UpdateDecision::PrereleaseUpdate("v0.3.11-test"));
+    }
+
+    #[test]
+    fn prerelease_ahead_offers_rollback_to_official() {
+        let d = decide_update(
+            Some((0, 3, 10)),
+            true,
+            Some(((0, 3, 9), "v0.3.9")),
+            Some(((0, 3, 10), "v0.3.10-test")),
+        );
+        assert_eq!(d, UpdateDecision::PrereleaseRollback("v0.3.9"));
+    }
+
+    #[test]
+    fn official_latest_never_offers_rollback() {
+        let d: UpdateDecision<&str> = decide_update(
+            Some((0, 3, 9)),
+            false,
+            Some(((0, 3, 9), "v0.3.9")),
+            None,
+        );
+        assert_eq!(d, UpdateDecision::UpToDate);
+    }
+
+    #[test]
+    fn official_ahead_of_old_prerelease_is_up_to_date() {
+        let d = decide_update(
+            Some((0, 3, 10)),
+            false,
+            Some(((0, 3, 10), "v0.3.10")),
+            Some(((0, 3, 9), "v0.3.9-test")),
+        );
+        assert_eq!(d, UpdateDecision::UpToDate);
+    }
 }

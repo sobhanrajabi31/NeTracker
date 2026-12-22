@@ -599,3 +599,15 @@ pub fn write_installed_version() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_semver_strips_prefix_and_test_suffix() {
+        assert_eq!(parse_semver("v0.3.10-test"), Some((0, 3, 10)));
+        assert_eq!(parse_semver("0.3.9"), Some((0, 3, 9)));
+        assert_eq!(parse_semver("V1.2.3+meta"), Some((1, 2, 3)));
+    }
+}
