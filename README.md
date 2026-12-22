@@ -2,7 +2,7 @@
 
 **See where your data goes.**
 
-A lightweight, privacy-first network monitor with gaming Focus Mode for Windows, macOS, and Linux
+A lightweight, privacy-first, real-time network monitor with gaming Focus Mode for Windows, macOS, and Linux
 
 `Rust` · `Cross-platform` · `Open Source` · `No Telemetry` · `No Background Services`
 
