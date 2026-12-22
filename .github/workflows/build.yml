@@ -235,76 +235,6 @@ jobs:
             Netracker-Linux-x64.tar.gz \
             > SHA256.txt
 
-      - name: Package macOS
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          APP_VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          set -e
-
-          APP="Netracker.app"
-
-          mkdir -p "$APP/Contents/MacOS"
-          mkdir -p "$APP/Contents/Resources"
-          mkdir -p dist
-
-          cp \
-            "target/${{ matrix.target }}/release/netracker" \
-            "$APP/Contents/MacOS/Netracker"
-          cp \
-            "target/${{ matrix.target }}/release/netracker-updater" \
-            "$APP/Contents/MacOS/netracker-updater"
-
-          cp \
-            icons/icon.icns \
-            "$APP/Contents/Resources/icon.icns"
-
-          chmod +x "$APP/Contents/MacOS/Netracker" "$APP/Contents/MacOS/netracker-updater"
-
-          cat > "$APP/Contents/Info.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC
-            "-//Apple//DTD PLIST 1.0//EN"
-            "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key>
-            <string>Netracker</string>
-            <key>CFBundleDisplayName</key>
-            <string>Netracker</string>
-            <key>CFBundleExecutable</key>
-            <string>Netracker</string>
-            <key>CFBundleIdentifier</key>
-            <string>app.netracker.desktop</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleVersion</key>
-            <string>${APP_VERSION}</string>
-            <key>CFBundleShortVersionString</key>
-            <string>${APP_VERSION}</string>
-            <key>CFBundleIconFile</key>
-            <string>icon.icns</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-          </dict>
-          </plist>
-          PLIST
-
-          plutil -lint "$APP/Contents/Info.plist"
-
-          codesign --force --deep --sign - "$APP"
-
-          ditto -c -k --keepParent \
-            "$APP" \
-            "dist/${{ matrix.artifact }}.zip"
-
-          cd dist
-
-          shasum -a 256 \
-            "${{ matrix.artifact }}.zip" \
-            > SHA256.txt
-
       - name: Upload build
         uses: actions/upload-artifact@v6
         with:
@@ -319,7 +249,7 @@ jobs:
 
     runs-on: ${{ matrix.runner }}
 
-    timeout-minutes: 90
+    timeout-minutes: 5
 
     env:
       NETRACKER_PRERELEASE: ${{ needs.version.outputs.prerelease }}
@@ -482,9 +412,9 @@ jobs:
 
   release:
     name: Tag & GitHub Release
-    needs: [version, build, build-macos, source]
+    needs: [version, build, source]
     runs-on: ubuntu-latest
-    if: always() && needs.version.result == 'success' && needs.build.result == 'success' && needs.source.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'cancelled') && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/fix/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/stage/'))) || github.event_name == 'workflow_dispatch')
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/fix/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/stage/'))) || github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout
@@ -492,10 +422,23 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download build artifacts
+      - name: Download Windows artifact
         uses: actions/download-artifact@v7
         with:
-          path: artifacts
+          name: Netracker-Windows-x64
+          path: artifacts/Netracker-Windows-x64
+
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: Netracker-Linux-x64
+          path: artifacts/Netracker-Linux-x64
+
+      - name: Download Source artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: Netracker-Source
+          path: artifacts/Netracker-Source
 
       - name: Prepare release assets and notes
         shell: bash
@@ -512,27 +455,7 @@ jobs:
           cp artifacts/Netracker-Linux-x64/Netracker-Linux-x64.tar.gz release-assets/
           cp artifacts/Netracker-Source/Netracker-Source.zip release-assets/
 
-          HAS_MAC_ARM=false
-          HAS_MAC_INTEL=false
-          if [ -f artifacts/Netracker-macOS-ARM64/Netracker-macOS-ARM64.zip ]; then
-            cp artifacts/Netracker-macOS-ARM64/Netracker-macOS-ARM64.zip release-assets/
-            HAS_MAC_ARM=true
-          fi
-          if [ -f artifacts/Netracker-macOS-Intel/Netracker-macOS-Intel.zip ]; then
-            cp artifacts/Netracker-macOS-Intel/Netracker-macOS-Intel.zip release-assets/
-            HAS_MAC_INTEL=true
-          fi
-
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
-
-          PLATFORMS="Windows x64 · Linux x64"
-          if [ "$HAS_MAC_ARM" = "true" ]; then
-            PLATFORMS="${PLATFORMS} · macOS ARM64"
-          fi
-          if [ "$HAS_MAC_INTEL" = "true" ]; then
-            PLATFORMS="${PLATFORMS} · macOS Intel"
-          fi
-          PLATFORMS="${PLATFORMS} · Source Archive"
 
           NOTES=""
           if [ -f CHANGELOG.md ]; then
@@ -552,11 +475,9 @@ jobs:
               echo "> **Test Pre-Release** · Branch: \`${BRANCH}\` · Commit: \`$(git rev-parse --short HEAD)\`"
               echo ""
             fi
-            echo "\`${TAG}\` · ${PLATFORMS}"
-            if [ "$HAS_MAC_ARM" = "false" ] || [ "$HAS_MAC_INTEL" = "false" ]; then
-              echo ""
-              echo "> *(macOS builds deferred due to GitHub runner capacity — attach later via \"Build & Attach macOS to Release\")*"
-            fi
+            echo "\`${TAG}\` · Windows x64 · Linux x64 · Source Archive"
+            echo ""
+            echo "> *(macOS builds attach automatically once macOS runners complete, or via \"Build & Attach macOS to Release\")*"
             echo ""
             echo "$NOTES"
           } > release_notes.md
@@ -669,9 +590,76 @@ jobs:
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
 
+  attach-macos:
+    name: Attach macOS to Release
+    needs: [version, release, build-macos]
+    if: needs.release.result == 'success' && needs.build-macos.result == 'success'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download macOS ARM64 artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: Netracker-macOS-ARM64
+          path: macos-artifacts/Netracker-macOS-ARM64
+
+      - name: Download macOS Intel artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: Netracker-macOS-Intel
+          path: macos-artifacts/Netracker-macOS-Intel
+
+      - name: Attach macOS assets and update SHA256SUMS.txt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p existing-assets checksum-dir
+          gh release download "$TAG" -D existing-assets
+
+          for f in existing-assets/*; do
+            [ -f "$f" ] || continue
+            name="$(basename "$f")"
+            case "$name" in
+              SHA256SUMS.txt|Netracker-macOS-ARM64.zip|Netracker-macOS-Intel.zip) continue ;;
+              *) cp "$f" checksum-dir/ ;;
+            esac
+          done
+
+          cp macos-artifacts/Netracker-macOS-ARM64/Netracker-macOS-ARM64.zip checksum-dir/
+          cp macos-artifacts/Netracker-macOS-Intel/Netracker-macOS-Intel.zip checksum-dir/
+
+          (cd checksum-dir && sha256sum * > SHA256SUMS.txt)
+
+          gh release delete-asset "$TAG" Netracker-macOS-ARM64.zip --yes 2>/dev/null || true
+          gh release delete-asset "$TAG" Netracker-macOS-Intel.zip --yes 2>/dev/null || true
+          gh release delete-asset "$TAG" SHA256SUMS.txt --yes 2>/dev/null || true
+          sleep 2
+
+          gh release upload "$TAG" \
+            checksum-dir/Netracker-macOS-ARM64.zip \
+            checksum-dir/Netracker-macOS-Intel.zip \
+            checksum-dir/SHA256SUMS.txt \
+            --clobber
+
+          gh release view "$TAG" --json body --jq '.body' > current_notes.md
+          awk -v tag="$TAG" '
+            index($0, "`" tag "` · ") == 1 {
+              print "`" tag "` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive"
+              next
+            }
+            index($0, "macOS builds attach automatically") > 0 { next }
+            index($0, "macOS builds deferred due to GitHub runner capacity") > 0 { next }
+            { print }
+          ' current_notes.md > updated_notes.md
+          gh release edit "$TAG" --notes-file updated_notes.md
+
   cleanup:
     name: Cleanup old workflow runs
-    needs: [version, build, build-macos, source, release]
+    needs: [version, build, build-macos, source, release, attach-macos]
     if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
 
