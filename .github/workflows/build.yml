@@ -113,12 +113,12 @@ jobs:
             artifact: Netracker-Linux-x64
 
           - name: macOS Apple Silicon
-            runner: macos-15
+            runner: macos-latest
             target: aarch64-apple-darwin
             artifact: Netracker-macOS-ARM64
 
           - name: macOS Intel
-            runner: macos-15
+            runner: macos-latest
             target: x86_64-apple-darwin
             artifact: Netracker-macOS-Intel
 
