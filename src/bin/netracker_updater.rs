@@ -51,6 +51,7 @@ struct SilentArgs {
     sha256: String,
     staging_dir: PathBuf,
     token: String,
+    version: Option<String>,
 }
 
 fn parse_silent_args(raw: &[String]) -> Option<SilentArgs> {
@@ -60,6 +61,7 @@ fn parse_silent_args(raw: &[String]) -> Option<SilentArgs> {
     let mut sha256 = None;
     let mut staging_dir = None;
     let mut token = None;
+    let mut version = None;
 
     let mut i = 0;
     while i < raw.len() {
@@ -74,6 +76,7 @@ fn parse_silent_args(raw: &[String]) -> Option<SilentArgs> {
             "--sha256" if i + 1 < raw.len() => sha256 = Some(raw[i + 1].to_ascii_lowercase()),
             "--staging-dir" if i + 1 < raw.len() => staging_dir = Some(PathBuf::from(&raw[i + 1])),
             "--token" if i + 1 < raw.len() => token = Some(raw[i + 1].clone()),
+            "--version" if i + 1 < raw.len() => version = Some(raw[i + 1].clone()),
             _ => {}
         }
         i += 2;
@@ -86,6 +89,7 @@ fn parse_silent_args(raw: &[String]) -> Option<SilentArgs> {
         sha256: sha256?,
         staging_dir: staging_dir?,
         token: token?,
+        version,
     })
 }
 
@@ -543,6 +547,15 @@ fn data_directory() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
+fn write_installed_version_file(data_dir: &Path, version: &str) {
+    let clean = version.trim().trim_start_matches(['v', 'V']);
+    if clean.is_empty() {
+        return;
+    }
+    let _ = fs::create_dir_all(data_dir);
+    let _ = fs::write(data_dir.join("version.txt"), clean);
+}
+
 fn locate_target_app() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| format!("Cannot locate updater: {}", e))?;
     let dir = exe
@@ -893,6 +906,7 @@ fn run_interactive() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     replace_macos(0, &target, &staged_path)?;
 
+    write_installed_version_file(&data_dir, &tag);
     println!("  {C_GREEN}✓{C_RESET} Updated to {C_BOLD}{}{C_RESET} — NeTracker launched.", tag);
     Ok(())
 }
@@ -930,13 +944,19 @@ fn run_silent(args: SilentArgs) {
     request_graceful_exit(&args.token);
 
     #[cfg(target_os = "windows")]
-    let _ = replace_windows(&args.target, &canon_staged);
+    let res = replace_windows(&args.target, &canon_staged);
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = replace_linux(args.pid, &args.target, &canon_staged);
+    let res = replace_linux(args.pid, &args.target, &canon_staged);
 
     #[cfg(target_os = "macos")]
-    let _ = replace_macos(args.pid, &args.target, &canon_staged);
+    let res = replace_macos(args.pid, &args.target, &canon_staged);
+
+    if res.is_ok() {
+        if let Some(ref ver) = args.version {
+            write_installed_version_file(&data_directory(), ver);
+        }
+    }
 }
 
 fn main() {

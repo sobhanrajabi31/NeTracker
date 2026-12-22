@@ -556,6 +556,8 @@ pub fn download_and_launch_updater(
         &staging_dir.to_string_lossy(),
         "--token",
         &exit_token,
+        "--version",
+        &info.version,
     ]);
 
     #[cfg(target_os = "windows")]

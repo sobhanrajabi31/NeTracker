@@ -583,6 +583,10 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
 
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version") {
+        println!("{}", updater::current_stored_version());
+        return Ok(());
+    }
     if let Some(pos) = args.iter().position(|a| a == "--exit-for-update") {
         if let Some(token) = args.get(pos + 1) {
             let _ = single_instance::send_exit_for_update(token);
