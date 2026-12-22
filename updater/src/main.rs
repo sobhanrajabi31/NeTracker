@@ -37,9 +37,13 @@ struct CleanupGuard {
 
 impl Drop for CleanupGuard {
     fn drop(&mut self) {
-        if self.dir.file_name().and_then(|n| n.to_str()) == Some("update-staging")
-            && self.dir.exists()
-        {
+        let is_staging = self
+            .dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n == "update-staging" || n.starts_with("update-staging-"))
+            .unwrap_or(false);
+        if is_staging && self.dir.exists() {
             let _ = fs::remove_dir_all(&self.dir);
         }
     }
@@ -172,7 +176,7 @@ fn wait_for_exit(pid: u32) {
 }
 
 #[cfg(target_os = "windows")]
-fn replace_windows(target: &Path, staged: &Path) -> Result<(), String> {
+fn replace_windows(target: &Path, staged: &Path, relaunch: bool) -> Result<(), String> {
     use zip::ZipArchive;
 
     let target_dir = target
@@ -258,6 +262,8 @@ fn replace_windows(target: &Path, staged: &Path) -> Result<(), String> {
         return Err(format!("Failed to install new executable: {}", e));
     }
 
+    let _ = fs::remove_file(&backup);
+
     if tmp_updater.is_file() {
         let updater_dest = target_dir.join("NeTracker-Updater.exe");
         if fs::rename(&tmp_updater, updater_dest).is_err() {
@@ -265,12 +271,14 @@ fn replace_windows(target: &Path, staged: &Path) -> Result<(), String> {
         }
     }
 
-    let _ = Command::new(target).spawn();
+    if relaunch {
+        let _ = Command::new(target).spawn();
+    }
     Ok(())
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn replace_linux(pid: u32, target: &Path, staged: &Path) -> Result<(), String> {
+fn replace_linux(pid: u32, target: &Path, staged: &Path, relaunch: bool) -> Result<(), String> {
     use flate2::read::GzDecoder;
     use std::os::unix::fs::PermissionsExt;
     use tar::Archive;
@@ -333,12 +341,14 @@ fn replace_linux(pid: u32, target: &Path, staged: &Path) -> Result<(), String> {
         let _ = fs::rename(&tmp_updater, updater_dest);
     }
 
-    let _ = Command::new(target).spawn();
+    if relaunch {
+        let _ = Command::new(target).spawn();
+    }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn replace_macos(pid: u32, target: &Path, staged: &Path) -> Result<(), String> {
+fn replace_macos(pid: u32, target: &Path, staged: &Path, relaunch: bool) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     use zip::ZipArchive;
 
@@ -399,7 +409,9 @@ fn replace_macos(pid: u32, target: &Path, staged: &Path) -> Result<(), String> {
     }
     let _ = fs::remove_dir_all(&old_bundle);
 
-    let _ = Command::new("open").arg(target).spawn();
+    if relaunch {
+        let _ = Command::new("open").arg(target).spawn();
+    }
     Ok(())
 }
 
@@ -679,16 +691,46 @@ fn decide_update<T: Clone>(
     UpdateDecision::UpToDate
 }
 
+fn query_binary_version(target: &Path) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    let bin = target.join("Contents/MacOS/Netracker");
+    #[cfg(not(target_os = "macos"))]
+    let bin = target.to_path_buf();
+
+    let mut cmd = Command::new(&bin);
+    cmd.arg("--version");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let ver = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if parse_semver(&ver).is_some() {
+        Some(ver)
+    } else {
+        None
+    }
+}
+
 fn run_interactive() -> Result<(), String> {
     enable_ansi_colors();
     print_banner();
 
     let target = locate_target_app()?;
     let data_dir = data_directory();
-    let installed_raw = fs::read_to_string(data_dir.join("version.txt"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    let installed_raw = query_binary_version(&target)
+        .or_else(|| {
+            fs::read_to_string(data_dir.join("version.txt"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or_else(|| {
             if env!("NETRACKER_IS_PRERELEASE") == "true" {
                 format!("{}-test", env!("CARGO_PKG_VERSION"))
@@ -819,7 +861,7 @@ fn run_interactive() -> Result<(), String> {
     validate_https_url(&asset_url)?;
     validate_https_url(&checksums_url)?;
 
-    let staging_dir = data_dir.join("update-staging");
+    let staging_dir = data_dir.join(format!("update-staging-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging_dir);
     fs::create_dir_all(&staging_dir).map_err(|e| format!("Cannot create staging dir: {}", e))?;
     let _cleanup = CleanupGuard {
@@ -914,16 +956,19 @@ fn run_interactive() -> Result<(), String> {
     }
 
     #[cfg(target_os = "windows")]
-    replace_windows(&target, &staged_path)?;
+    replace_windows(&target, &staged_path, false)?;
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    replace_linux(0, &target, &staged_path)?;
+    replace_linux(0, &target, &staged_path, false)?;
 
     #[cfg(target_os = "macos")]
-    replace_macos(0, &target, &staged_path)?;
+    replace_macos(0, &target, &staged_path, false)?;
 
     write_installed_version_file(&data_dir, &tag);
-    println!("  {C_GREEN}✓{C_RESET} Updated to {C_BOLD}{}{C_RESET} — NeTracker launched.", tag);
+    println!(
+        "  {C_GREEN}✓{C_RESET} Updated to {C_BOLD}{}{C_RESET}. You can now launch NeTracker.",
+        tag
+    );
     Ok(())
 }
 
@@ -960,13 +1005,13 @@ fn run_silent(args: SilentArgs) {
     request_graceful_exit(&args.token);
 
     #[cfg(target_os = "windows")]
-    let res = replace_windows(&args.target, &canon_staged);
+    let res = replace_windows(&args.target, &canon_staged, true);
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    let res = replace_linux(args.pid, &args.target, &canon_staged);
+    let res = replace_linux(args.pid, &args.target, &canon_staged, true);
 
     #[cfg(target_os = "macos")]
-    let res = replace_macos(args.pid, &args.target, &canon_staged);
+    let res = replace_macos(args.pid, &args.target, &canon_staged, true);
 
     if res.is_ok() {
         if let Some(ref ver) = args.version {

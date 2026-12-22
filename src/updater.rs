@@ -424,7 +424,7 @@ pub fn download_and_launch_updater(
         }
     };
 
-    let staging_dir = data_dir.join("update-staging");
+    let staging_dir = data_dir.join(format!("update-staging-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging_dir);
     if let Err(e) = fs::create_dir_all(&staging_dir) {
         let _ = tx.send(UpdateEvent::Error(format!(
@@ -516,13 +516,30 @@ pub fn download_and_launch_updater(
         .map(|dir| dir.join(updater_bin_name()));
 
     if let Some(src) = sibling_updater.filter(|p| p.is_file()) {
-        if let Err(e) = fs::copy(&src, &updater_path) {
-            let _ = fs::remove_dir_all(&staging_dir);
-            let _ = tx.send(UpdateEvent::Error(format!(
-                "Failed to prepare updater: {}",
-                e
-            )));
-            return;
+        if !files_identical(&src, &updater_path) {
+            let mut copy_err = None;
+            for attempt in 0..5 {
+                match fs::copy(&src, &updater_path) {
+                    Ok(_) => {
+                        copy_err = None;
+                        break;
+                    }
+                    Err(e) => {
+                        copy_err = Some(e);
+                        if attempt < 4 {
+                            std::thread::sleep(Duration::from_millis(200));
+                        }
+                    }
+                }
+            }
+            if let Some(e) = copy_err {
+                let _ = fs::remove_dir_all(&staging_dir);
+                let _ = tx.send(UpdateEvent::Error(format!(
+                    "Failed to prepare updater: {}",
+                    e
+                )));
+                return;
+            }
         }
     } else if !updater_path.is_file() {
         let _ = fs::remove_dir_all(&staging_dir);
@@ -576,6 +593,34 @@ pub fn download_and_launch_updater(
     }
 }
 
+fn file_sha256(path: &Path) -> Option<[u8; 32]> {
+    let mut file = File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; STREAM_BUF_SIZE];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let out: [u8; 32] = hasher.finalize().into();
+    Some(out)
+}
+
+fn files_identical(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b)) else {
+        return false;
+    };
+    if ma.len() != mb.len() {
+        return false;
+    }
+    match (file_sha256(a), file_sha256(b)) {
+        (Some(ha), Some(hb)) => constant_time_eq(&ha, &hb),
+        _ => false,
+    }
+}
+
 pub fn cleanup_old_binary() {
     if let Ok(exe) = std::env::current_exe() {
         let mut old = exe.as_os_str().to_os_string();
@@ -583,6 +628,30 @@ pub fn cleanup_old_binary() {
         let old_path = PathBuf::from(old);
         if old_path.is_file() {
             let _ = fs::remove_file(old_path);
+        }
+    }
+
+    if let Ok(dir) = storage::directory() {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name != "update-staging" && !name.starts_with("update-staging-") {
+                    continue;
+                }
+                let is_stale = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .and_then(|t| t.elapsed().map_err(|e| std::io::Error::other(e)))
+                    .map(|age| age > Duration::from_secs(3600))
+                    .unwrap_or(false);
+                if is_stale {
+                    let _ = fs::remove_dir_all(path);
+                }
+            }
         }
     }
 }
