@@ -288,8 +288,8 @@ fn replace_linux(pid: u32, target: &Path, staged: &Path, relaunch: bool) -> Resu
     let target_dir = target
         .parent()
         .ok_or_else(|| "Invalid target directory.".to_string())?;
-    let tmp_app = target_dir.join(".netracker.new");
-    let tmp_updater = target_dir.join(".netracker-updater.new");
+    let tmp_app = target_dir.join(".NeTracker.new");
+    let tmp_updater = target_dir.join(".NeTracker-Updater.new");
     let _ = fs::remove_file(&tmp_app);
     let _ = fs::remove_file(&tmp_updater);
 
@@ -314,11 +314,15 @@ fn replace_linux(pid: u32, target: &Path, staged: &Path, relaunch: bool) -> Resu
         {
             continue;
         }
-        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         if file_name == "netracker" {
             entry
                 .unpack(&tmp_app)
-                .map_err(|e| format!("Failed to extract netracker: {}", e))?;
+                .map_err(|e| format!("Failed to extract NeTracker: {}", e))?;
             fs::set_permissions(&tmp_app, fs::Permissions::from_mode(0o755))
                 .map_err(|e| format!("chmod failed: {}", e))?;
             found_app = true;
@@ -332,13 +336,17 @@ fn replace_linux(pid: u32, target: &Path, staged: &Path, relaunch: bool) -> Resu
     if !found_app {
         let _ = fs::remove_file(&tmp_app);
         let _ = fs::remove_file(&tmp_updater);
-        return Err("Archive did not contain netracker binary.".into());
+        return Err("Archive did not contain NeTracker binary.".into());
     }
 
     fs::rename(&tmp_app, target).map_err(|e| format!("Failed to replace binary: {}", e))?;
     if tmp_updater.is_file() {
-        let updater_dest = target_dir.join("netracker-updater");
+        let updater_dest = target_dir.join("NeTracker-Updater");
         let _ = fs::rename(&tmp_updater, updater_dest);
+        let legacy = target_dir.join("netracker-updater");
+        if legacy.is_file() {
+            let _ = fs::remove_file(legacy);
+        }
     }
 
     if relaunch {
@@ -357,8 +365,8 @@ fn replace_macos(pid: u32, target: &Path, staged: &Path, relaunch: bool) -> Resu
     let parent_dir = target
         .parent()
         .ok_or_else(|| "Invalid bundle parent directory.".to_string())?;
-    let tmp_bundle = parent_dir.join(".Netracker.app.new");
-    let old_bundle = parent_dir.join(".Netracker.app.old");
+    let tmp_bundle = parent_dir.join(".NeTracker.app.new");
+    let old_bundle = parent_dir.join(".NeTracker.app.old");
     let _ = fs::remove_dir_all(&tmp_bundle);
     let _ = fs::remove_dir_all(&old_bundle);
 
@@ -372,7 +380,10 @@ fn replace_macos(pid: u32, target: &Path, staged: &Path, relaunch: bool) -> Resu
         let Some(rel) = entry.enclosed_name() else {
             continue;
         };
-        let Ok(stripped) = rel.strip_prefix("Netracker.app") else {
+        let Ok(stripped) = rel
+            .strip_prefix("NeTracker.app")
+            .or_else(|_| rel.strip_prefix("Netracker.app"))
+        else {
             continue;
         };
         if stripped.as_os_str().is_empty() {
@@ -391,15 +402,21 @@ fn replace_macos(pid: u32, target: &Path, staged: &Path, relaunch: bool) -> Resu
         }
     }
 
-    let main_bin = tmp_bundle.join("Contents/MacOS/Netracker");
+    let main_bin = if tmp_bundle.join("Contents/MacOS/NeTracker").is_file() {
+        tmp_bundle.join("Contents/MacOS/NeTracker")
+    } else {
+        tmp_bundle.join("Contents/MacOS/Netracker")
+    };
     if !main_bin.is_file() {
         let _ = fs::remove_dir_all(&tmp_bundle);
-        return Err("Archive did not contain Netracker.app.".into());
+        return Err("Archive did not contain NeTracker.app.".into());
     }
     let _ = fs::set_permissions(&main_bin, fs::Permissions::from_mode(0o755));
-    let updater_bin = tmp_bundle.join("Contents/MacOS/netracker-updater");
-    if updater_bin.is_file() {
-        let _ = fs::set_permissions(&updater_bin, fs::Permissions::from_mode(0o755));
+    for name in ["Contents/MacOS/NeTracker-Updater", "Contents/MacOS/netracker-updater"] {
+        let updater_bin = tmp_bundle.join(name);
+        if updater_bin.is_file() {
+            let _ = fs::set_permissions(&updater_bin, fs::Permissions::from_mode(0o755));
+        }
     }
 
     fs::rename(target, &old_bundle).map_err(|e| format!("Failed to move old bundle: {}", e))?;
@@ -499,15 +516,19 @@ fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
 
 fn asset_candidates() -> &'static [&'static str] {
     if cfg!(target_os = "windows") {
-        &["Netracker-Windows-x64.zip", "Netracker-Windows-x64.exe"]
+        &[
+            "NeTracker-Windows-x64.zip",
+            "Netracker-Windows-x64.zip",
+            "Netracker-Windows-x64.exe",
+        ]
     } else if cfg!(target_os = "macos") {
         if cfg!(target_arch = "aarch64") {
-            &["Netracker-macOS-ARM64.zip"]
+            &["NeTracker-macOS-ARM64.zip", "Netracker-macOS-ARM64.zip"]
         } else {
-            &["Netracker-macOS-Intel.zip"]
+            &["NeTracker-macOS-Intel.zip", "Netracker-macOS-Intel.zip"]
         }
     } else {
-        &["Netracker-Linux-x64.tar.gz"]
+        &["NeTracker-Linux-x64.tar.gz", "Netracker-Linux-x64.tar.gz"]
     }
 }
 
@@ -559,7 +580,7 @@ fn parse_expected_sha256(checksums: &str, filename: &str) -> Option<String> {
 }
 
 fn data_directory() -> PathBuf {
-    directories::ProjectDirs::from("app", "Netracker", "Netracker")
+    directories::ProjectDirs::from("app", "NeTracker", "NeTracker")
         .map(|d| d.data_local_dir().to_path_buf())
         .unwrap_or_else(std::env::temp_dir)
 }
@@ -589,11 +610,13 @@ fn locate_target_app() -> Result<PathBuf, String> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let p = dir.join("netracker");
-        if p.is_file() {
-            return Ok(p);
+        for name in ["NeTracker", "netracker"] {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Ok(p);
+            }
         }
-        Err("netracker binary not found in the same folder as netracker-updater.".into())
+        Err("NeTracker binary not found in the same folder as NeTracker-Updater.".into())
     }
     #[cfg(target_os = "macos")]
     {
@@ -602,11 +625,13 @@ fn locate_target_app() -> Result<PathBuf, String> {
                 return Ok(bundle.to_path_buf());
             }
         }
-        let apps = PathBuf::from("/Applications/Netracker.app");
-        if apps.is_dir() {
-            return Ok(apps);
+        for name in ["/Applications/NeTracker.app", "/Applications/Netracker.app"] {
+            let apps = PathBuf::from(name);
+            if apps.is_dir() {
+                return Ok(apps);
+            }
         }
-        Err("Netracker.app not found.".into())
+        Err("NeTracker.app not found.".into())
     }
 }
 
@@ -694,7 +719,11 @@ fn decide_update<T: Clone>(
 
 fn query_binary_version(target: &Path) -> Option<String> {
     #[cfg(target_os = "macos")]
-    let bin = target.join("Contents/MacOS/Netracker");
+    let bin = if target.join("Contents/MacOS/NeTracker").is_file() {
+        target.join("Contents/MacOS/NeTracker")
+    } else {
+        target.join("Contents/MacOS/Netracker")
+    };
     #[cfg(not(target_os = "macos"))]
     let bin = target.to_path_buf();
 

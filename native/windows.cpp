@@ -40,7 +40,7 @@ static std::thread listener;
 static std::atomic<uint32_t> failure{0};
 
 static wchar_t session_name[] =
-    L"Netracker.Network.7A241B97";
+    L"NeTracker.Network.7A241B97";
 
 static const GUID TCP_GUID = {
     0x9a280ac0, 0xc8e0, 0x11d1,

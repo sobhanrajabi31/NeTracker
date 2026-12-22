@@ -128,13 +128,13 @@ mod imp {
     use ksni::{self, Icon, MenuItem, Tray, TrayService};
     use std::sync::mpsc::Sender;
 
-    struct NetrackerTray {
+    struct NeTrackerTray {
         tx: Sender<TrayAction>,
         icon_pixmap: Vec<Icon>,
         last_activate: Option<Instant>,
     }
 
-    impl Tray for NetrackerTray {
+    impl Tray for NeTrackerTray {
         fn id(&self) -> String {
             "app.netracker.desktop".into()
         }
@@ -184,7 +184,7 @@ mod imp {
     }
 
     pub struct TrayController {
-        _handle: ksni::Handle<NetrackerTray>,
+        _handle: ksni::Handle<NeTrackerTray>,
         rx: Receiver<TrayAction>,
     }
 
@@ -213,7 +213,7 @@ mod imp {
     impl TrayController {
         pub fn setup() -> Result<Self, String> {
             let (tx, rx) = mpsc::channel();
-            let tray = NetrackerTray {
+            let tray = NeTrackerTray {
                 tx,
                 icon_pixmap: load_icon_pixmap(),
                 last_activate: None,

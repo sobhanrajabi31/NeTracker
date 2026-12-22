@@ -15,8 +15,60 @@ pub fn priority_label(rank: usize, total: usize) -> &'static str {
     }
 }
 
+pub fn shared_priority_label(rank: usize) -> &'static str {
+    match rank {
+        0 => "Shared High",
+        1 => "Shared Medium",
+        2 => "Shared Normal",
+        _ => "Shared Low",
+    }
+}
+
+/// Merge active profile apps (primary DSCP tiers 46/40/34/30) and shared
+/// "Always Allowed" apps (lower DSCP tiers 26/18/14/10), deduplicating
+/// case-insensitively so every primary app strictly outranks every shared app.
+pub fn merge_ordered_apps(
+    profile_apps: &[String],
+    shared_apps: &[String],
+) -> Vec<(String, &'static str)> {
+    let mut merged: Vec<(String, &'static str)> = Vec::new();
+
+    for (idx, path) in profile_apps.iter().enumerate() {
+        let lower = path.to_lowercase();
+        if merged.iter().any(|(p, _)| p.to_lowercase() == lower) {
+            continue;
+        }
+        let dscp = match idx {
+            0 => "46",
+            1 => "40",
+            2 => "34",
+            _ => "30",
+        };
+        merged.push((path.clone(), dscp));
+    }
+
+    let mut shared_rank = 0usize;
+    for path in shared_apps {
+        let lower = path.to_lowercase();
+        if merged.iter().any(|(p, _)| p.to_lowercase() == lower) {
+            continue;
+        }
+        let dscp = match shared_rank {
+            0 => "26",
+            1 => "18",
+            2 => "14",
+            _ => "10",
+        };
+        merged.push((path.clone(), dscp));
+        shared_rank += 1;
+    }
+
+    merged
+}
+
 #[cfg(target_os = "windows")]
 mod imp {
+    use super::merge_ordered_apps;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::process::CommandExt;
@@ -56,7 +108,7 @@ mod imp {
         }
 
         fn clear_qos(&mut self) {
-            for i in 0..self.qos_count.max(16) {
+            for i in 0..self.qos_count.max(32) {
                 let key = format!(r"{}\NeTrackerFocus_{}", QOS_BASE, i);
                 let _ = Command::new("reg")
                     .args(["delete", &key, "/f"])
@@ -66,18 +118,11 @@ mod imp {
             self.qos_count = 0;
         }
 
-        fn apply_qos(&mut self, apps: &[String]) {
+        fn apply_qos(&mut self, merged: &[(String, &'static str)]) {
             self.clear_qos();
-            for (idx, path) in apps.iter().enumerate() {
+            for (idx, (path, dscp)) in merged.iter().enumerate() {
                 let Some(file_name) = Path::new(path).file_name().and_then(|n| n.to_str()) else {
                     continue;
-                };
-                let dscp = match idx {
-                    0 => "46",
-                    1 => "34",
-                    2 => "26",
-                    3 => "18",
-                    _ => "10",
                 };
                 let key = format!(r"{}\NeTrackerFocus_{}", QOS_BASE, idx);
                 let _ = Command::new("reg")
@@ -85,7 +130,17 @@ mod imp {
                     .creation_flags(CREATE_NO_WINDOW)
                     .output();
                 let _ = Command::new("reg")
-                    .args(["add", &key, "/v", "Application Name", "/t", "REG_SZ", "/d", file_name, "/f"])
+                    .args([
+                        "add",
+                        &key,
+                        "/v",
+                        "Application Name",
+                        "/t",
+                        "REG_SZ",
+                        "/d",
+                        file_name,
+                        "/f",
+                    ])
                     .creation_flags(CREATE_NO_WINDOW)
                     .output();
                 let _ = Command::new("reg")
@@ -97,17 +152,21 @@ mod imp {
                     .creation_flags(CREATE_NO_WINDOW)
                     .output();
             }
-            self.qos_count = apps.len();
+            self.qos_count = merged.len();
         }
 
-        pub fn enable(&mut self, apps: &[String]) -> Result<(), String> {
-            if apps.is_empty() {
-                return Err("Add at least one executable first.".into());
+        pub fn enable(&mut self, profile_apps: &[String], shared_apps: &[String]) -> Result<(), String> {
+            let merged = merge_ordered_apps(profile_apps, shared_apps);
+            if merged.is_empty() {
+                return Err(
+                    "Add at least one executable to the active profile or Always Allowed first."
+                        .into(),
+                );
             }
 
-            let wide_paths: Vec<Vec<u16>> = apps
+            let wide_paths: Vec<Vec<u16>> = merged
                 .iter()
-                .map(|p| OsStr::new(p).encode_wide().chain(std::iter::once(0)).collect())
+                .map(|(p, _)| OsStr::new(p).encode_wide().chain(std::iter::once(0)).collect())
                 .collect();
             let ptrs: Vec<*const u16> = wide_paths.iter().map(|v| v.as_ptr()).collect();
 
@@ -115,7 +174,7 @@ mod imp {
             match code {
                 0 => {
                     self.active = true;
-                    self.apply_qos(apps);
+                    self.apply_qos(&merged);
                     Ok(())
                 }
                 5 => Err("Focus Mode requires administrator access.".into()),
@@ -157,7 +216,11 @@ mod imp {
             None
         }
 
-        pub fn enable(&mut self, _apps: &[String]) -> Result<(), String> {
+        pub fn enable(
+            &mut self,
+            _profile_apps: &[String],
+            _shared_apps: &[String],
+        ) -> Result<(), String> {
             Err("Focus Mode is only available on Windows.".into())
         }
 
@@ -170,3 +233,30 @@ mod imp {
 }
 
 pub use imp::FocusController;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn primary_apps_always_outrank_shared_apps() {
+        let profile = vec![r"C:\Games\cs2.exe".into(), r"C:\Games\helper.exe".into()];
+        let shared = vec![r"C:\Apps\discord.exe".into(), r"C:\Apps\teamspeak.exe".into()];
+        let merged = merge_ordered_apps(&profile, &shared);
+        assert_eq!(merged.len(), 4);
+        assert_eq!(merged[0].1, "46");
+        assert_eq!(merged[1].1, "40");
+        assert_eq!(merged[2].1, "26");
+        assert_eq!(merged[3].1, "18");
+    }
+
+    #[test]
+    fn deduplicates_case_insensitively_keeping_primary_tier() {
+        let profile = vec![r"C:\Apps\Discord.exe".into()];
+        let shared = vec![r"c:\apps\discord.exe".into(), r"C:\Apps\teamspeak.exe".into()];
+        let merged = merge_ordered_apps(&profile, &shared);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].1, "46");
+        assert_eq!(merged[1].1, "26");
+    }
+}

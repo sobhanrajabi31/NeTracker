@@ -371,10 +371,25 @@ fn start_refresh_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
 }
 
 fn sync_focus_props(ui: &AppWindow, state: &UiState) {
-    let total = state.config.focus_apps.len();
-    let items: Vec<FocusAppItem> = state
+    let profiles: Vec<FocusProfileItem> = state
         .config
-        .focus_apps
+        .focus_profiles
+        .iter()
+        .map(|p| FocusProfileItem {
+            id: p.id.clone().into(),
+            name: p.name.clone().into(),
+            app_count: p.apps.len() as i32,
+            active: p.id == state.config.active_focus_profile,
+        })
+        .collect();
+    let active_name = state
+        .config
+        .active_profile()
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| "Default".into());
+    let active_apps = state.config.active_profile_apps();
+    let total = active_apps.len();
+    let items: Vec<FocusAppItem> = active_apps
         .iter()
         .enumerate()
         .map(|(i, path)| {
@@ -391,9 +406,49 @@ fn sync_focus_props(ui: &AppWindow, state: &UiState) {
             }
         })
         .collect();
+    let shared_items: Vec<FocusAppItem> = state
+        .config
+        .focus_shared_apps
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            let name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(path.as_str())
+                .to_string();
+            FocusAppItem {
+                name: name.into(),
+                path: path.clone().into(),
+                rank: (i + 1) as i32,
+                priority_label: focus::shared_priority_label(i).into(),
+            }
+        })
+        .collect();
     ui.set_is_windows(focus::is_supported());
     ui.set_focus_enabled(state.focus.is_active());
+    ui.set_focus_profiles(ModelRc::new(VecModel::from(profiles)));
+    ui.set_active_focus_profile_id(state.config.active_focus_profile.clone().into());
+    ui.set_active_focus_profile_name(active_name.into());
     ui.set_focus_apps(ModelRc::new(VecModel::from(items)));
+    ui.set_focus_shared_apps(ModelRc::new(VecModel::from(shared_items)));
+}
+
+fn reapply_focus_if_active(ui: &AppWindow, s: &mut UiState) {
+    if !s.focus.is_active() {
+        return;
+    }
+    let primary = s.config.active_profile_apps().to_vec();
+    let shared = s.config.focus_shared_apps.clone();
+    if primary.is_empty() && shared.is_empty() {
+        s.focus.disable();
+        ui.set_focus_error("".into());
+        show_toast(ui, s, "Focus Mode disabled");
+    } else if let Err(err) = s.focus.enable(&primary, &shared) {
+        ui.set_focus_error(err.into());
+    } else {
+        ui.set_focus_error("".into());
+    }
 }
 
 fn sync_settings_props(ui: &AppWindow, state: &UiState) {
@@ -1107,8 +1162,9 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade() {
                 let mut s = st.borrow_mut();
                 if enabled {
-                    let apps = s.config.focus_apps.clone();
-                    match s.focus.enable(&apps) {
+                    let apps = s.config.active_profile_apps().to_vec();
+                    let shared = s.config.focus_shared_apps.clone();
+                    match s.focus.enable(&apps, &shared) {
                         Ok(()) => {
                             ui.set_focus_error("".into());
                             show_toast(&ui, &mut s, "Focus Mode enabled");
@@ -1127,7 +1183,94 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Focus Mode: add .exe
+    // Focus Mode: select profile
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_select_profile(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                let target_id = id.to_string();
+                if s.config.focus_profiles.iter().any(|p| p.id == target_id) {
+                    s.config.active_focus_profile = target_id;
+                    let _ = storage::save("config.json", &s.config);
+                    reapply_focus_if_active(&ui, &mut s);
+                    sync_focus_props(&ui, &s);
+                }
+            }
+        });
+    }
+
+    // Focus Mode: create profile
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_create_profile(move |name| {
+            let trimmed = name.trim().to_string();
+            if trimmed.is_empty() {
+                return;
+            }
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                let base: String = trimmed
+                    .to_ascii_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect::<String>()
+                    .trim_matches('-')
+                    .to_string();
+                let base = if base.is_empty() {
+                    "profile".to_string()
+                } else {
+                    base
+                };
+                let mut id = base.clone();
+                let mut n = 2usize;
+                while s.config.focus_profiles.iter().any(|p| p.id == id) {
+                    id = format!("{}-{}", base, n);
+                    n += 1;
+                }
+                s.config.focus_profiles.push(config::FocusProfile {
+                    id: id.clone(),
+                    name: trimmed,
+                    apps: Vec::new(),
+                });
+                s.config.active_focus_profile = id;
+                let _ = storage::save("config.json", &s.config);
+                reapply_focus_if_active(&ui, &mut s);
+                sync_focus_props(&ui, &s);
+            }
+        });
+    }
+
+    // Focus Mode: delete profile
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_delete_profile(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                if s.config.focus_profiles.len() <= 1 {
+                    return;
+                }
+                let target_id = id.to_string();
+                s.config.focus_profiles.retain(|p| p.id != target_id);
+                if !s
+                    .config
+                    .focus_profiles
+                    .iter()
+                    .any(|p| p.id == s.config.active_focus_profile)
+                {
+                    s.config.active_focus_profile = s.config.focus_profiles[0].id.clone();
+                }
+                let _ = storage::save("config.json", &s.config);
+                reapply_focus_if_active(&ui, &mut s);
+                sync_focus_props(&ui, &s);
+            }
+        });
+    }
+
+    // Focus Mode: add .exe to active profile
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
@@ -1136,14 +1279,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(ui) = weak.upgrade() {
                     let mut s = st.borrow_mut();
                     let lower = path.to_lowercase();
-                    if !s.config.focus_apps.iter().any(|p| p.to_lowercase() == lower) {
-                        s.config.focus_apps.push(path);
-                        let _ = storage::save("config.json", &s.config);
-                        if s.focus.is_active() {
-                            let apps = s.config.focus_apps.clone();
-                            if let Err(err) = s.focus.enable(&apps) {
-                                ui.set_focus_error(err.into());
-                            }
+                    if let Some(prof) = s.config.active_profile_mut() {
+                        if !prof.apps.iter().any(|p| p.to_lowercase() == lower) {
+                            prof.apps.push(path);
+                            let _ = storage::save("config.json", &s.config);
+                            reapply_focus_if_active(&ui, &mut s);
                         }
                     }
                     sync_focus_props(&ui, &s);
@@ -1152,7 +1292,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Focus Mode: remove item
+    // Focus Mode: remove item from active profile
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
@@ -1160,27 +1300,23 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade() {
                 let mut s = st.borrow_mut();
                 let i = idx as usize;
-                if i < s.config.focus_apps.len() {
-                    s.config.focus_apps.remove(i);
-                    let _ = storage::save("config.json", &s.config);
-                    if s.focus.is_active() {
-                        if s.config.focus_apps.is_empty() {
-                            s.focus.disable();
-                            show_toast(&ui, &mut s, "Focus Mode disabled");
-                        } else {
-                            let apps = s.config.focus_apps.clone();
-                            if let Err(err) = s.focus.enable(&apps) {
-                                ui.set_focus_error(err.into());
-                            }
-                        }
+                let mut changed = false;
+                if let Some(prof) = s.config.active_profile_mut() {
+                    if i < prof.apps.len() {
+                        prof.apps.remove(i);
+                        changed = true;
                     }
+                }
+                if changed {
+                    let _ = storage::save("config.json", &s.config);
+                    reapply_focus_if_active(&ui, &mut s);
                 }
                 sync_focus_props(&ui, &s);
             }
         });
     }
 
-    // Focus Mode: move priority up
+    // Focus Mode: move priority up in active profile
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
@@ -1188,22 +1324,23 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade() {
                 let mut s = st.borrow_mut();
                 let i = idx as usize;
-                if i > 0 && i < s.config.focus_apps.len() {
-                    s.config.focus_apps.swap(i, i - 1);
-                    let _ = storage::save("config.json", &s.config);
-                    if s.focus.is_active() {
-                        let apps = s.config.focus_apps.clone();
-                        if let Err(err) = s.focus.enable(&apps) {
-                            ui.set_focus_error(err.into());
-                        }
+                let mut changed = false;
+                if let Some(prof) = s.config.active_profile_mut() {
+                    if i > 0 && i < prof.apps.len() {
+                        prof.apps.swap(i, i - 1);
+                        changed = true;
                     }
+                }
+                if changed {
+                    let _ = storage::save("config.json", &s.config);
+                    reapply_focus_if_active(&ui, &mut s);
                 }
                 sync_focus_props(&ui, &s);
             }
         });
     }
 
-    // Focus Mode: move priority down
+    // Focus Mode: move priority down in active profile
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
@@ -1211,15 +1348,95 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade() {
                 let mut s = st.borrow_mut();
                 let i = idx as usize;
-                if i + 1 < s.config.focus_apps.len() {
-                    s.config.focus_apps.swap(i, i + 1);
-                    let _ = storage::save("config.json", &s.config);
-                    if s.focus.is_active() {
-                        let apps = s.config.focus_apps.clone();
-                        if let Err(err) = s.focus.enable(&apps) {
-                            ui.set_focus_error(err.into());
-                        }
+                let mut changed = false;
+                if let Some(prof) = s.config.active_profile_mut() {
+                    if i + 1 < prof.apps.len() {
+                        prof.apps.swap(i, i + 1);
+                        changed = true;
                     }
+                }
+                if changed {
+                    let _ = storage::save("config.json", &s.config);
+                    reapply_focus_if_active(&ui, &mut s);
+                }
+                sync_focus_props(&ui, &s);
+            }
+        });
+    }
+
+    // Focus Mode: add .exe to shared Always Allowed list
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_shared_add_exe(move || {
+            if let Some(path) = focus::FocusController::pick_exe() {
+                if let Some(ui) = weak.upgrade() {
+                    let mut s = st.borrow_mut();
+                    let lower = path.to_lowercase();
+                    if !s
+                        .config
+                        .focus_shared_apps
+                        .iter()
+                        .any(|p| p.to_lowercase() == lower)
+                    {
+                        s.config.focus_shared_apps.push(path);
+                        let _ = storage::save("config.json", &s.config);
+                        reapply_focus_if_active(&ui, &mut s);
+                    }
+                    sync_focus_props(&ui, &s);
+                }
+            }
+        });
+    }
+
+    // Focus Mode: remove item from shared Always Allowed list
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_shared_remove(move |idx| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                let i = idx as usize;
+                if i < s.config.focus_shared_apps.len() {
+                    s.config.focus_shared_apps.remove(i);
+                    let _ = storage::save("config.json", &s.config);
+                    reapply_focus_if_active(&ui, &mut s);
+                }
+                sync_focus_props(&ui, &s);
+            }
+        });
+    }
+
+    // Focus Mode: move priority up in shared Always Allowed list
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_shared_move_up(move |idx| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                let i = idx as usize;
+                if i > 0 && i < s.config.focus_shared_apps.len() {
+                    s.config.focus_shared_apps.swap(i, i - 1);
+                    let _ = storage::save("config.json", &s.config);
+                    reapply_focus_if_active(&ui, &mut s);
+                }
+                sync_focus_props(&ui, &s);
+            }
+        });
+    }
+
+    // Focus Mode: move priority down in shared Always Allowed list
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_shared_move_down(move |idx| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                let i = idx as usize;
+                if i + 1 < s.config.focus_shared_apps.len() {
+                    s.config.focus_shared_apps.swap(i, i + 1);
+                    let _ = storage::save("config.json", &s.config);
+                    reapply_focus_if_active(&ui, &mut s);
                 }
                 sync_focus_props(&ui, &s);
             }

@@ -34,7 +34,7 @@ Download the latest archive for your platform from [Releases](https://github.com
 
 ### Windows
 
-Extract `Netracker-Windows-x64.zip` and run `NeTracker.exe` — no installer or WebView2 required (`NeTracker-Updater.exe` is included in the same folder for automatic and standalone updates). If ETW monitoring is denied, right-click `NeTracker.exe` and choose **Run as administrator**.
+Extract `NeTracker-Windows-x64.zip` and run `NeTracker.exe` — no installer or WebView2 required (`NeTracker-Updater.exe` is included in the same folder for automatic and standalone updates). If ETW monitoring is denied, right-click `NeTracker.exe` and choose **Run as administrator**.
 
 ### Linux (Ubuntu / Debian)
 
@@ -45,13 +45,13 @@ sudo apt update && sudo apt install -y nethogs
 sudo setcap "cap_net_admin,cap_net_raw+ep" "$(which nethogs)"
 ```
 
-Extract and launch `Netracker-Linux-x64.tar.gz`:
+Extract and launch `NeTracker-Linux-x64.tar.gz`:
 
 ```bash
 mkdir -p ~/.local/share/netracker
-tar -xzf ~/Downloads/Netracker-Linux-x64.tar.gz -C ~/.local/share/netracker
-chmod +x ~/.local/share/netracker/netracker
-~/.local/share/netracker/netracker
+tar -xzf ~/Downloads/NeTracker-Linux-x64.tar.gz -C ~/.local/share/netracker
+chmod +x ~/.local/share/netracker/NeTracker ~/.local/share/netracker/NeTracker-Updater
+~/.local/share/netracker/NeTracker
 ```
 
 Optional app-launcher entry:
@@ -62,7 +62,7 @@ cat > ~/.local/share/applications/netracker.desktop <<EOF
 [Desktop Entry]
 Name=NeTracker
 Comment=Real-time network usage monitor
-Exec=$HOME/.local/share/netracker/netracker
+Exec=$HOME/.local/share/netracker/NeTracker
 Icon=$HOME/.local/share/netracker/icon.png
 Terminal=false
 Type=Application
@@ -72,12 +72,12 @@ EOF
 
 ### macOS (Apple Silicon & Intel)
 
-Download `Netracker-macOS-ARM64.zip` (M-series) or `Netracker-macOS-Intel.zip`, then move the app bundle and clear the Gatekeeper quarantine flag (builds are ad-hoc signed, not notarized):
+Download `NeTracker-macOS-ARM64.zip` (M-series) or `NeTracker-macOS-Intel.zip`, then move the app bundle and clear the Gatekeeper quarantine flag (builds are ad-hoc signed, not notarized):
 
 ```bash
-unzip ~/Downloads/Netracker-macOS-*.zip -d /Applications
-xattr -dr com.apple.quarantine /Applications/Netracker.app
-open /Applications/Netracker.app
+unzip ~/Downloads/NeTracker-macOS-*.zip -d /Applications
+xattr -dr com.apple.quarantine /Applications/NeTracker.app
+open /Applications/NeTracker.app
 ```
 
 ## Releases & Versioning
@@ -87,7 +87,7 @@ NeTracker uses [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 On every push to `main`/`master` (or manual dispatch), `.github/workflows/build.yml`:
 
 1. Verifies the version from `Cargo.toml`.
-2. Builds 5 artifacts: `Netracker-Windows-x64.zip`, `Netracker-Linux-x64.tar.gz`, `Netracker-macOS-ARM64.zip`, `Netracker-macOS-Intel.zip`, and `Netracker-Source.zip`.
+2. Builds 5 artifacts: `NeTracker-Windows-x64.zip`, `NeTracker-Linux-x64.tar.gz`, `NeTracker-macOS-ARM64.zip`, `NeTracker-macOS-Intel.zip`, and `NeTracker-Source.zip`.
 3. `main`/`master` publishes official `v<version>` releases; `fix/**`, `feat/**`, `hotfix/**`, and `stage/**` publish `v<version>-test` pre-releases with `SHA256SUMS.txt` and extracted notes from [CHANGELOG.md](CHANGELOG.md). Existing releases and tags are never deleted.
 4. Official (non-prerelease) releases auto-update the version badge on line 1 of `README.md`, and `.github/workflows/sync-release-notes.yml` keeps release notes and the README version synced. Every workflow run prunes previous completed Actions runs and artifacts while keeping only the latest run (`retention-days: 7`).
 

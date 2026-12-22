@@ -63,15 +63,19 @@ pub fn current_display_version() -> String {
 
 fn asset_candidates() -> &'static [&'static str] {
     if cfg!(target_os = "windows") {
-        &["Netracker-Windows-x64.zip", "Netracker-Windows-x64.exe"]
+        &[
+            "NeTracker-Windows-x64.zip",
+            "Netracker-Windows-x64.zip",
+            "Netracker-Windows-x64.exe",
+        ]
     } else if cfg!(target_os = "macos") {
         if cfg!(target_arch = "aarch64") {
-            &["Netracker-macOS-ARM64.zip"]
+            &["NeTracker-macOS-ARM64.zip", "Netracker-macOS-ARM64.zip"]
         } else {
-            &["Netracker-macOS-Intel.zip"]
+            &["NeTracker-macOS-Intel.zip", "Netracker-macOS-Intel.zip"]
         }
     } else {
-        &["Netracker-Linux-x64.tar.gz"]
+        &["NeTracker-Linux-x64.tar.gz", "Netracker-Linux-x64.tar.gz"]
     }
 }
 
@@ -79,7 +83,7 @@ fn updater_bin_name() -> &'static str {
     if cfg!(target_os = "windows") {
         "NeTracker-Updater.exe"
     } else {
-        "netracker-updater"
+        "NeTracker-Updater"
     }
 }
 
@@ -512,11 +516,21 @@ pub fn download_and_launch_updater(
     }
 
     let updater_path = updater_dir.join(updater_bin_name());
-    let sibling_updater = current_exe
-        .parent()
-        .map(|dir| dir.join(updater_bin_name()));
+    let sibling_updater = current_exe.parent().and_then(|dir| {
+        let primary = dir.join(updater_bin_name());
+        if primary.is_file() {
+            Some(primary)
+        } else {
+            let legacy = dir.join(if cfg!(target_os = "windows") {
+                "netracker-updater.exe"
+            } else {
+                "netracker-updater"
+            });
+            legacy.is_file().then_some(legacy)
+        }
+    });
 
-    if let Some(src) = sibling_updater.filter(|p| p.is_file()) {
+    if let Some(src) = sibling_updater {
         if !files_identical(&src, &updater_path) {
             let mut copy_err = None;
             for attempt in 0..5 {
