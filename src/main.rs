@@ -434,6 +434,28 @@ fn sync_focus_props(ui: &AppWindow, state: &UiState) {
     ui.set_focus_shared_apps(ModelRc::new(VecModel::from(shared_items)));
 }
 
+fn unique_profile_id(existing: &[config::FocusProfile], name: &str) -> String {
+    let base: String = name
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    let base = if base.is_empty() {
+        "profile".to_string()
+    } else {
+        base
+    };
+    let mut id = base.clone();
+    let mut n = 2usize;
+    while existing.iter().any(|p| p.id == id) {
+        id = format!("{}-{}", base, n);
+        n += 1;
+    }
+    id
+}
+
 fn reapply_focus_if_active(ui: &AppWindow, s: &mut UiState) {
     if !s.focus.is_active() {
         return;
@@ -1213,24 +1235,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if let Some(ui) = weak.upgrade() {
                 let mut s = st.borrow_mut();
-                let base: String = trimmed
-                    .to_ascii_lowercase()
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                    .collect::<String>()
-                    .trim_matches('-')
-                    .to_string();
-                let base = if base.is_empty() {
-                    "profile".to_string()
-                } else {
-                    base
-                };
-                let mut id = base.clone();
-                let mut n = 2usize;
-                while s.config.focus_profiles.iter().any(|p| p.id == id) {
-                    id = format!("{}-{}", base, n);
-                    n += 1;
-                }
+                let id = unique_profile_id(&s.config.focus_profiles, &trimmed);
                 s.config.focus_profiles.push(config::FocusProfile {
                     id: id.clone(),
                     name: trimmed,
@@ -1240,6 +1245,45 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = storage::save("config.json", &s.config);
                 reapply_focus_if_active(&ui, &mut s);
                 sync_focus_props(&ui, &s);
+            }
+        });
+    }
+
+    // Focus Mode: scan folder into a new profile (top-down exe priority)
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_focus_add_folder(move || {
+            let Some(folder) = focus::FocusController::pick_folder() else {
+                return;
+            };
+            let folder_path = std::path::Path::new(&folder);
+            let exes = focus::scan_folder_exes(folder_path);
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                if exes.is_empty() {
+                    ui.set_focus_error("No .exe files found in the selected folder.".into());
+                    return;
+                }
+                let name = folder_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or("Imported Folder")
+                    .to_string();
+                let count = exes.len();
+                let id = unique_profile_id(&s.config.focus_profiles, &name);
+                s.config.focus_profiles.push(config::FocusProfile {
+                    id: id.clone(),
+                    name: name.clone(),
+                    apps: exes,
+                });
+                s.config.active_focus_profile = id;
+                let _ = storage::save("config.json", &s.config);
+                ui.set_focus_error("".into());
+                reapply_focus_if_active(&ui, &mut s);
+                sync_focus_props(&ui, &s);
+                show_toast(&ui, &mut s, &format!("Created \"{}\" ({} apps)", name, count));
             }
         });
     }

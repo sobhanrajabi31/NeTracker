@@ -6,6 +6,7 @@
 #include <fwpmu.h>
 #include <commdlg.h>
 #include <sddl.h>
+#include <shobjidl.h>
 
 #include <cstdint>
 #include <string>
@@ -320,4 +321,62 @@ extern "C" int nt_pick_exe(uint8_t* out_utf8, int capacity) {
         nullptr
     );
     return (len > 1) ? (len - 1) : 0;
+}
+
+extern "C" int nt_pick_folder(uint8_t* out_utf8, int capacity) {
+    if (!out_utf8 || capacity <= 0) {
+        return 0;
+    }
+
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool should_uninit = (hr == S_OK || hr == S_FALSE);
+
+    IFileOpenDialog* dialog = nullptr;
+    hr = CoCreateInstance(
+        CLSID_FileOpenDialog,
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog));
+    if (FAILED(hr) || !dialog) {
+        if (should_uninit) {
+            CoUninitialize();
+        }
+        return 0;
+    }
+
+    DWORD options = 0;
+    if (SUCCEEDED(dialog->GetOptions(&options))) {
+        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    }
+    dialog->SetTitle(L"Select game or application folder");
+
+    int out_len = 0;
+    if (SUCCEEDED(dialog->Show(nullptr))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dialog->GetResult(&item)) && item) {
+            PWSTR path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+                int len = WideCharToMultiByte(
+                    CP_UTF8,
+                    0,
+                    path,
+                    -1,
+                    reinterpret_cast<char*>(out_utf8),
+                    capacity,
+                    nullptr,
+                    nullptr);
+                if (len > 1) {
+                    out_len = len - 1;
+                }
+                CoTaskMemFree(path);
+            }
+            item->Release();
+        }
+    }
+
+    dialog->Release();
+    if (should_uninit) {
+        CoUninitialize();
+    }
+    return out_len;
 }

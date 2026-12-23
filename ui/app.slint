@@ -453,6 +453,9 @@ export component AppWindow inherits Window {
     in-out property <string> active-focus-profile-name: "Default";
     in-out property <bool> adding-focus-profile: false;
     in-out property <string> new-profile-name: "";
+    in-out property <int> focus-help-modal: 0; // 0=closed, 1=Focus Mode help, 2=Profiles & priority help
+    in-out property <bool> focus-add-modal-open: false;
+    in-out property <bool> focus-delete-confirm-open: false;
     in-out property <string> focus-error: "";
     in-out property <bool> is-maximized: false;
     in-out property <bool> dark-mode: true;
@@ -531,6 +534,7 @@ export component AppWindow inherits Window {
     callback dismiss-update-modal();
     callback toggle-focus(bool);
     callback focus-add-exe();
+    callback focus-add-folder();
     callback focus-remove(int);
     callback focus-move-up(int);
     callback focus-move-down(int);
@@ -1615,6 +1619,27 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
+                                    Rectangle {
+                                        width: 22px;
+                                        height: 22px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 11px;
+                                        background: help-focus-touch.has-hover ? c-raised : c-surface;
+                                        border-width: 1px;
+                                        border-color: help-focus-touch.has-hover ? c-green : c-line;
+                                        Text {
+                                            text: "?";
+                                            color: help-focus-touch.has-hover ? c-green : c-muted;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        help-focus-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.focus-help-modal = 1; }
+                                        }
+                                    }
                                 }
 
                                 ToggleSwitch {
@@ -1703,12 +1728,37 @@ export component AppWindow inherits Window {
 
                                     HorizontalLayout {
                                         alignment: space-between;
-                                        Text {
-                                            text: "Profiles";
-                                            color: c-text;
-                                            font-size: 13px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: start;
+                                            Text {
+                                                text: "Profiles";
+                                                color: c-text;
+                                                font-size: 13px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                            Rectangle {
+                                                width: 20px;
+                                                height: 20px;
+                                                y: (parent.height - self.height) / 2;
+                                                border-radius: 10px;
+                                                background: help-prof-touch.has-hover ? c-raised : c-bg;
+                                                border-width: 1px;
+                                                border-color: help-prof-touch.has-hover ? c-green : c-line;
+                                                Text {
+                                                    text: "?";
+                                                    color: help-prof-touch.has-hover ? c-green : c-muted;
+                                                    font-size: 11px;
+                                                    font-weight: 600;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                help-prof-touch := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.focus-help-modal = 2; }
+                                                }
+                                            }
                                         }
                                         HorizontalLayout {
                                             spacing: 6px;
@@ -1719,7 +1769,7 @@ export component AppWindow inherits Window {
                                                 border-clr: c-line;
                                                 text-clr: c-danger;
                                                 height: 28px;
-                                                clicked => { root.focus-delete-profile(root.active-focus-profile-id); }
+                                                clicked => { root.focus-delete-confirm-open = true; }
                                             }
                                             ActionButton {
                                                 label: adding-focus-profile ? "Close" : "+ New profile";
@@ -1890,7 +1940,7 @@ export component AppWindow inherits Window {
                                     bg-hover: c-raised;
                                     border-clr: c-line;
                                     text-clr: c-text;
-                                    clicked => { root.focus-add-exe(); }
+                                    clicked => { root.focus-add-modal-open = true; }
                                 }
                             }
 
@@ -3141,6 +3191,289 @@ export component AppWindow inherits Window {
                         border-clr: c-green;
                         text-clr: c-on-accent;
                         clicked => { root.install-update(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Focus Mode help modal
+    if focus-help-modal > 0: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000080;
+
+        TouchArea {
+            clicked => { root.focus-help-modal = 0; }
+        }
+
+        Rectangle {
+            width: min(400px, root.width - 36px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            height: focus-help-layout.preferred-height;
+            border-radius: 16px;
+            background: c-surface;
+            border-width: 1px;
+            border-color: c-line;
+
+            TouchArea {}
+
+            focus-help-layout := VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                Text {
+                    text: focus-help-modal == 1 ? "How Focus Mode works" : "Profiles & priority limits";
+                    color: c-text;
+                    font-size: 16px;
+                    font-weight: 600;
+                }
+
+                if focus-help-modal == 1: VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Focus Mode uses Windows Filtering Platform (WFP) dynamic sessions so only apps in your active profile and Always Allowed can open new internet connections.";
+                        color: c-muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        border-radius: 10px;
+                        background: dark-mode ? #231D10 : #FEF7E6;
+                        border-width: 1px;
+                        border-color: dark-mode ? #6B4F12 : #F2D08A;
+                        HorizontalLayout {
+                            padding: 10px;
+                            Text {
+                                text: "Note: Focus Mode blocks new connections only. Downloads or TCP connections already open before enabling Focus Mode may keep running until closed or disconnected — close background apps first for best results.";
+                                color: dark-mode ? #F5C96B : #8A5A00;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Text {
+                        text: "All firewall filters are removed automatically when NeTracker closes or crashes.";
+                        color: c-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if focus-help-modal == 2: VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Active profile apps receive higher QoS DSCP priority tiers (46/40/34/30) than shared Always Allowed apps (26/18/14/10). Only one profile can be active at a time.";
+                        color: c-muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        border-radius: 10px;
+                        background: dark-mode ? #231D10 : #FEF7E6;
+                        border-width: 1px;
+                        border-color: dark-mode ? #6B4F12 : #F2D08A;
+                        HorizontalLayout {
+                            padding: 10px;
+                            Text {
+                                text: "Important: QoS DSCP only tags outbound (upload) packets — it can help streaming, voice, or uploads on Wi-Fi (WMM) and QoS routers, but it has no effect on inbound (download) traffic and many ISPs ignore DSCP tags. Priority is not guaranteed; blocking unused apps with Focus Mode is the primary protection.";
+                                color: dark-mode ? #F5C96B : #8A5A00;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    ActionButton {
+                        label: "Got it";
+                        bg-color: c-green;
+                        bg-hover: c-green;
+                        border-clr: c-green;
+                        text-clr: c-on-accent;
+                        clicked => { root.focus-help-modal = 0; }
+                    }
+                }
+            }
+        }
+    }
+
+    // Delete profile confirmation modal
+    if focus-delete-confirm-open: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000080;
+
+        TouchArea {
+            clicked => { root.focus-delete-confirm-open = false; }
+        }
+
+        Rectangle {
+            width: min(360px, root.width - 36px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            height: focus-del-layout.preferred-height;
+            border-radius: 16px;
+            background: c-surface;
+            border-width: 1px;
+            border-color: c-line;
+
+            TouchArea {}
+
+            focus-del-layout := VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                Text {
+                    text: "Delete profile?";
+                    color: c-text;
+                    font-size: 16px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Delete \"" + active-focus-profile-name + "\" and remove its application list? This cannot be undone.";
+                    color: c-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    ActionButton {
+                        label: "Cancel";
+                        bg-color: c-bg;
+                        bg-hover: c-raised;
+                        border-clr: c-line;
+                        text-clr: c-text;
+                        clicked => { root.focus-delete-confirm-open = false; }
+                    }
+                    ActionButton {
+                        label: "Delete profile";
+                        bg-color: c-danger;
+                        bg-hover: c-danger;
+                        border-clr: c-danger;
+                        text-clr: #FFFFFF;
+                        clicked => {
+                            root.focus-delete-confirm-open = false;
+                            root.focus-delete-profile(root.active-focus-profile-id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Add single .exe or scan folder modal
+    if focus-add-modal-open: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000080;
+
+        TouchArea {
+            clicked => { root.focus-add-modal-open = false; }
+        }
+
+        Rectangle {
+            width: min(400px, root.width - 36px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            height: focus-add-layout.preferred-height;
+            border-radius: 16px;
+            background: c-surface;
+            border-width: 1px;
+            border-color: c-line;
+
+            TouchArea {}
+
+            focus-add-layout := VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+
+                Text {
+                    text: "Add to Focus Mode";
+                    color: c-text;
+                    font-size: 16px;
+                    font-weight: 600;
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: add-file-touch.has-hover ? c-raised : c-bg;
+                    border-width: 1px;
+                    border-color: add-file-touch.has-hover ? c-green : c-line;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 3px;
+                        Text {
+                            text: "Single executable (.exe)";
+                            color: c-text;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Pick one .exe file to add to \"" + active-focus-profile-name + "\".";
+                            color: c-muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    add-file-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.focus-add-modal-open = false;
+                            root.focus-add-exe();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: add-folder-touch.has-hover ? c-raised : c-bg;
+                    border-width: 1px;
+                    border-color: add-folder-touch.has-hover ? c-green : c-line;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 3px;
+                        Text {
+                            text: "Scan a folder (new profile)";
+                            color: c-text;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Creates a new profile named after the folder and adds every .exe inside, ranked from top-level folder downward.";
+                            color: c-muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    add-folder-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.focus-add-modal-open = false;
+                            root.focus-add-folder();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    ActionButton {
+                        label: "Cancel";
+                        bg-color: c-bg;
+                        bg-hover: c-raised;
+                        border-clr: c-line;
+                        text-clr: c-text;
+                        clicked => { root.focus-add-modal-open = false; }
                     }
                 }
             }
