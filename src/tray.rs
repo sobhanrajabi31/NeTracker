@@ -1,6 +1,8 @@
 use std::sync::mpsc::{self, Receiver};
+#[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
 const DOUBLE_CLICK_MS: u64 = 400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +20,7 @@ mod imp {
     };
 
     pub struct TrayController {
-        _tray: TrayIcon,
+        tray: Option<TrayIcon>,
         rx: Receiver<TrayAction>,
     }
 
@@ -109,7 +111,17 @@ mod imp {
                 }
             }));
 
-            Ok(Self { _tray: tray, rx })
+            Ok(Self {
+                tray: Some(tray),
+                rx,
+            })
+        }
+
+        pub fn shutdown(&mut self) {
+            if let Some(tray) = self.tray.take() {
+                let _ = tray.set_visible(false);
+                drop(tray);
+            }
         }
 
         pub fn poll(&self) -> Vec<TrayAction> {
@@ -118,6 +130,12 @@ mod imp {
                 actions.push(action);
             }
             actions
+        }
+    }
+
+    impl Drop for TrayController {
+        fn drop(&mut self) {
+            self.shutdown();
         }
     }
 }
@@ -184,7 +202,7 @@ mod imp {
     }
 
     pub struct TrayController {
-        _handle: ksni::Handle<NeTrackerTray>,
+        handle: Option<ksni::Handle<NeTrackerTray>>,
         rx: Receiver<TrayAction>,
     }
 
@@ -222,9 +240,15 @@ mod imp {
             let handle = service.handle();
             service.spawn();
             Ok(Self {
-                _handle: handle,
+                handle: Some(handle),
                 rx,
             })
+        }
+
+        pub fn shutdown(&mut self) {
+            if let Some(handle) = self.handle.take() {
+                handle.shutdown();
+            }
         }
 
         pub fn poll(&self) -> Vec<TrayAction> {
@@ -233,6 +257,12 @@ mod imp {
                 actions.push(action);
             }
             actions
+        }
+    }
+
+    impl Drop for TrayController {
+        fn drop(&mut self) {
+            self.shutdown();
         }
     }
 }

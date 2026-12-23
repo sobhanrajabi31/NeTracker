@@ -26,7 +26,6 @@ const STREAM_BUF_SIZE: usize = 64 * 1024; // 64 KB
 pub struct ReleaseInfo {
     pub version: String,
     pub tag: String,
-    pub notes: String,
     pub is_prerelease: bool,
     pub asset_name: String,
     pub asset_url: String,
@@ -124,15 +123,6 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn compact_notes(body: &str) -> String {
-    body.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with("`v") && !l.starts_with("> **Test Pre-Release**"))
-        .take(6)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn build_agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
@@ -176,12 +166,10 @@ fn extract_release_info(item: &serde_json::Value, is_prerelease: bool) -> Option
         return None;
     }
 
-    let body = item.get("body").and_then(|v| v.as_str()).unwrap_or("");
     let version = tag.trim_start_matches(['v', 'V']).to_string();
     Some(ReleaseInfo {
         version,
         tag: tag.to_string(),
-        notes: compact_notes(body),
         is_prerelease,
         asset_name: asset_name.to_string(),
         asset_url,
