@@ -2,6 +2,12 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-23
+
+- **Compact update modal (`ui/app.slint`, `src/updater.rs`, `src/main.rs`):** Shrink and center the startup update modal (`min(320px, root.width - 48px)`) and replace the inline release notes dump with a clickable `View release notes on GitHub ↗` link.
+- **Ghost tray icon fix (`src/tray.rs`, `src/main.rs`):** Break the exit `Rc` timer cycle with `quit_app()`, call `TrayController::shutdown()` (`set_visible(false)` + explicit `drop` on Windows/macOS; `handle.shutdown()` on Linux) on every exit path, and gate macOS-only timer imports.
+- **Remove Speed units (`src/config.rs`, `src/main.rs`, `ui/app.slint`):** Remove `speed_unit` setting and `Bytes/s` / `Bits/s` toggle; display all speeds consistently in `Bytes/s`.
+
 ## [0.4.0] - 2026-12-22
 
 - **Focus Mode profiles (`src/config.rs`, `src/focus.rs`, `ui/app.slint`, `src/main.rs`, `native/focus_windows.cpp`):** Create, select, and delete named Focus Mode profiles (with delete confirmation dialog and automatic migration of legacy `focus_apps` into `Default`), add `?` help modals explaining WFP connection behavior and QoS DSCP limits, and add a single-file vs. folder-scan import menu (`IFileOpenDialog` + BFS top-down `.exe` priority).

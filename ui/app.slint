@@ -467,7 +467,6 @@ export component AppWindow inherits Window {
     in-out property <int> update-status: 0; // 0=idle, 1=checking, 2=up-to-date, 3=official available, 4=downloading, 5=installing, 6=error, 7=prerelease available, 8=on prerelease ahead
     in-out property <string> update-latest-version: "";
     in-out property <string> update-official-version: "";
-    in-out property <string> update-notes: "";
     in-out property <float> update-progress: 0.0;
     in-out property <string> update-error: "";
     in-out property <bool> update-modal-open: false;
@@ -498,7 +497,6 @@ export component AppWindow inherits Window {
 
     in-out property <string> current-theme: "system";
     in-out property <int> current-refresh-ms: 1000;
-    in-out property <string> current-units: "bytes";
     in-out property <bool> start-with-system: false;
     in-out property <bool> close-to-tray: false;
     in-out property <bool> start-minimized: false;
@@ -518,7 +516,6 @@ export component AppWindow inherits Window {
     callback open-settings();
     callback set-theme(string);
     callback set-refresh(int);
-    callback set-units(string);
     callback toggle-startup(bool);
     callback toggle-close-to-tray(bool);
     callback toggle-start-minimized(bool);
@@ -2472,26 +2469,6 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                HorizontalLayout {
-                                    alignment: space-between;
-                                    Text { text: "Speed units"; color: c-text; font-size: 13px; vertical-alignment: center; }
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        SegmentOption {
-                                            label: "Bytes/s";
-                                            selected: current-units == "bytes";
-                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                                            clicked => { root.set-units("bytes"); }
-                                        }
-                                        SegmentOption {
-                                            label: "Bits/s";
-                                            selected: current-units == "bits";
-                                            surface-clr: c-bg; active-bg: c-green; text-clr: c-muted; active-text: c-on-accent; border-clr: c-line;
-                                            clicked => { root.set-units("bits"); }
-                                        }
-                                    }
-                                }
-
                                 Rectangle { height: 1px; background: c-line; }
 
                                 // Data
@@ -3065,25 +3042,27 @@ export component AppWindow inherits Window {
         TouchArea {}
 
         Rectangle {
-            width: min(380px, root.width - 36px);
+            width: min(320px, root.width - 48px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             height: modal-layout.preferred-height;
-            border-radius: 16px;
+            border-radius: 14px;
             background: c-surface;
             border-width: 1px;
             border-color: c-line;
 
+            TouchArea {}
+
             modal-layout := VerticalLayout {
-                padding: 22px;
-                spacing: 14px;
+                padding: 18px;
+                spacing: 12px;
 
                 HorizontalLayout {
-                    spacing: 12px;
+                    spacing: 10px;
                     alignment: start;
                     BrandLogo {
-                        width: 40px;
-                        height: 40px;
+                        width: 34px;
+                        height: 34px;
                         y: (parent.height - self.height) / 2;
                     }
                     VerticalLayout {
@@ -3092,7 +3071,7 @@ export component AppWindow inherits Window {
                         Text {
                             text: update-modal-is-prerelease ? "Test pre-release available" : "Update available";
                             color: c-text;
-                            font-size: 16px;
+                            font-size: 15px;
                             font-weight: 600;
                         }
                         Text {
@@ -3105,14 +3084,17 @@ export component AppWindow inherits Window {
                 }
 
                 if update-modal-is-prerelease: Rectangle {
-                    border-radius: 10px;
+                    border-radius: 8px;
                     background: dark-mode ? #231D10 : #FEF7E6;
                     border-width: 1px;
                     border-color: dark-mode ? #6B4F12 : #F2D08A;
                     HorizontalLayout {
-                        padding: 10px;
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        padding-top: 7px;
+                        padding-bottom: 7px;
                         Text {
-                            text: "This is a test build and may contain bugs. Would you like to try it?";
+                            text: "Test build — may contain bugs.";
                             color: dark-mode ? #F5C96B : #8A5A00;
                             font-size: 11px;
                             wrap: word-wrap;
@@ -3120,18 +3102,31 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if update-notes != "": Rectangle {
-                    border-radius: 10px;
-                    background: c-bg;
-                    border-width: 1px;
-                    border-color: c-line;
-                    VerticalLayout {
-                        padding: 12px;
-                        Text {
-                            text: update-notes;
-                            color: c-muted;
-                            font-size: 12px;
-                            wrap: word-wrap;
+                if !update-modal-is-prerelease: Text {
+                    text: "A new official release of NeTracker is ready.";
+                    color: c-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: start;
+                    Rectangle {
+                        height: 22px;
+                        width: rel-link.preferred-width;
+                        background: transparent;
+                        rel-link := Text {
+                            text: "View release notes on GitHub ↗";
+                            color: c-blue;
+                            font-size: 11px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.open-url(root.repo-url + "/releases/tag/" + root.update-latest-version);
+                            }
                         }
                     }
                 }

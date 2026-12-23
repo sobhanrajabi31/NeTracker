@@ -19,7 +19,6 @@ pub struct Config {
     pub start_minimized: bool,
     pub close_to_tray: bool,
     pub refresh_ms: u64,
-    pub speed_unit: String,
     pub window_width: Option<u32>,
     pub window_height: Option<u32>,
     pub window_maximized: bool,
@@ -45,7 +44,6 @@ impl Default for Config {
             start_minimized: false,
             close_to_tray: false,
             refresh_ms: 1000,
-            speed_unit: "bytes".into(),
             window_width: None,
             window_height: None,
             window_maximized: false,
@@ -68,10 +66,6 @@ impl Config {
 
         if !matches!(self.theme.as_str(), "system" | "dark" | "light") {
             self.theme = "system".into();
-        }
-
-        if !matches!(self.speed_unit.as_str(), "bytes" | "bits") {
-            self.speed_unit = "bytes".into();
         }
 
         self.window_width = self.window_width.map(|w| w.clamp(420, 3840));

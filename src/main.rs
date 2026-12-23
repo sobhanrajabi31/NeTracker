@@ -158,12 +158,9 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn format_speed(bytes_per_sec: f64, bits: bool) -> String {
-    let (mut val, units) = if bits {
-        (bytes_per_sec * 8.0, ["b/s", "Kb/s", "Mb/s", "Gb/s", "Tb/s"])
-    } else {
-        (bytes_per_sec, ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"])
-    };
+fn format_speed(bytes_per_sec: f64) -> String {
+    let mut val = bytes_per_sec;
+    let units = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
     let mut idx = 0;
     while val >= 1000.0 && idx < units.len() - 1 {
         val /= 1000.0;
@@ -192,7 +189,6 @@ fn normalize_history(snapshot: &Snapshot) -> Vec<(f64, f64)> {
 
 fn update_chart_and_tooltip(ui: &AppWindow, state: &UiState) {
     let history = normalize_history(&state.snapshot);
-    let bits = state.config.speed_unit == "bits";
 
     let scale = ui.window().scale_factor().clamp(1.0, 2.0);
     let w = (ui.get_chart_pixel_w().max(320) as f32 * scale).round() as u32;
@@ -214,8 +210,8 @@ fn update_chart_and_tooltip(ui: &AppWindow, state: &UiState) {
             format!("{}s ago", secs_ago)
         };
         ui.set_chart_tooltip_time(label.into());
-        ui.set_chart_tooltip_down(format!("↓ {}", format_speed(points[hi].0, bits)).into());
-        ui.set_chart_tooltip_up(format!("↑ {}", format_speed(points[hi].1, bits)).into());
+        ui.set_chart_tooltip_down(format!("↓ {}", format_speed(points[hi].0)).into());
+        ui.set_chart_tooltip_up(format!("↑ {}", format_speed(points[hi].1)).into());
         ui.set_chart_tooltip_x(hi as f32 / 59.0);
         ui.set_chart_tooltip_visible(true);
     } else {
@@ -226,7 +222,6 @@ fn update_chart_and_tooltip(ui: &AppWindow, state: &UiState) {
 fn update_ui(ui: &AppWindow, state: &mut UiState) {
     state.snapshot = state.engine.snapshot();
     let s = &state.snapshot;
-    let bits = state.config.speed_unit == "bits";
 
     ui.set_dark_mode(state.dark_mode);
     ui.set_is_maximized(ui.window().is_maximized());
@@ -260,8 +255,8 @@ fn update_ui(ui: &AppWindow, state: &mut UiState) {
     ui.set_total_text(format_bytes(total).into());
     ui.set_download_text(format_bytes(s.download).into());
     ui.set_upload_text(format_bytes(s.upload).into());
-    ui.set_down_speed_text(format_speed(s.down_speed, bits).into());
-    ui.set_up_speed_text(format_speed(s.up_speed, bits).into());
+    ui.set_down_speed_text(format_speed(s.down_speed).into());
+    ui.set_up_speed_text(format_speed(s.up_speed).into());
 
     let peak = s
         .history
@@ -270,7 +265,7 @@ fn update_ui(ui: &AppWindow, state: &mut UiState) {
         .fold(0.0_f64, f64::max);
     ui.set_peak_text(
         if peak > 0.0 {
-            format!("Peak {}", format_speed(peak, bits)).into()
+            format!("Peak {}", format_speed(peak)).into()
         } else {
             "".into()
         },
@@ -321,7 +316,7 @@ fn update_ui(ui: &AppWindow, state: &mut UiState) {
                 download: format_bytes(dl).into(),
                 upload: format_bytes(ul).into(),
                 speed: if sp > 0.0 {
-                    format_speed(sp, bits).into()
+                    format_speed(sp).into()
                 } else {
                     "—".into()
                 },
@@ -330,8 +325,8 @@ fn update_ui(ui: &AppWindow, state: &mut UiState) {
                 usage_ratio: t as f32 / max_total as f32,
                 down_pct,
                 up_pct,
-                down_speed: format_speed(ds, bits).into(),
-                up_speed: format_speed(us, bits).into(),
+                down_speed: format_speed(ds).into(),
+                up_speed: format_speed(us).into(),
             }
         })
         .collect();
@@ -476,7 +471,6 @@ fn reapply_focus_if_active(ui: &AppWindow, s: &mut UiState) {
 fn sync_settings_props(ui: &AppWindow, state: &UiState) {
     ui.set_current_theme(state.config.theme.clone().into());
     ui.set_current_refresh_ms(state.config.refresh_ms as i32);
-    ui.set_current_units(state.config.speed_unit.clone().into());
     ui.set_start_with_system(state.config.start_with_system);
     ui.set_close_to_tray(state.config.close_to_tray);
     ui.set_start_minimized(state.config.start_minimized);
@@ -526,6 +520,19 @@ fn show_and_focus(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
     }
 }
 
+fn quit_app(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
+    let mut s = state_rc.borrow_mut();
+    save_window_state(ui, &mut s);
+    s.refresh_timer.stop();
+    s.tray_timer.stop();
+    s.startup_update_timer.stop();
+    s.toast_timer.stop();
+    if let Some(mut tray) = s.tray.take() {
+        tray.shutdown();
+    }
+    let _ = slint::quit_event_loop();
+}
+
 fn spawn_update_check(state: &mut UiState, is_startup: bool) {
     let (tx, rx) = mpsc::channel();
     state.update_rx = Some(rx);
@@ -571,7 +578,6 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                         }
                         updater::UpdateEvent::OfficialAvailable(info) => {
                             ui.set_update_latest_version(format!("v{}", info.version).into());
-                            ui.set_update_notes(info.notes.clone().into());
                             ui.set_update_modal_is_prerelease(false);
                             ui.set_update_status(3);
                             let mut s = st.borrow_mut();
@@ -589,7 +595,6 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                         }
                         updater::UpdateEvent::PrereleaseAvailable(info) => {
                             ui.set_update_latest_version(format!("v{}", info.version).into());
-                            ui.set_update_notes(info.notes.clone().into());
                             ui.set_update_modal_is_prerelease(true);
                             ui.set_update_status(7);
                             let mut s = st.borrow_mut();
@@ -638,19 +643,13 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                 if let Some(ev) = instance_event {
                     match ev {
                         single_instance::InstanceEvent::Show => show_and_focus(&ui, &st),
-                        single_instance::InstanceEvent::ExitForUpdate => {
-                            save_window_state(&ui, &mut st.borrow_mut());
-                            let _ = slint::quit_event_loop();
-                        }
+                        single_instance::InstanceEvent::ExitForUpdate => quit_app(&ui, &st),
                     }
                 }
                 for action in actions {
                     match action {
                         tray::TrayAction::Open => show_and_focus(&ui, &st),
-                        tray::TrayAction::Quit => {
-                            save_window_state(&ui, &mut st.borrow_mut());
-                            let _ = slint::quit_event_loop();
-                        }
+                        tray::TrayAction::Quit => quit_app(&ui, &st),
                     }
                 }
             }
@@ -885,25 +884,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     sync_settings_props(&ui, &s);
                 }
                 start_refresh_timer(&ui, &st);
-            }
-        });
-    }
-
-    // Instant save: speed units
-    {
-        let weak = ui.as_weak();
-        let st = Rc::clone(&state);
-        ui.on_set_units(move |units| {
-            if let Some(ui) = weak.upgrade() {
-                let mut s = st.borrow_mut();
-                s.config.speed_unit = units.to_string();
-                s.config.validate();
-                match storage::save("config.json", &s.config) {
-                    Ok(()) => ui.set_settings_error("".into()),
-                    Err(err) => ui.set_settings_error(err.into()),
-                }
-                sync_settings_props(&ui, &s);
-                update_ui(&ui, &mut s);
             }
         });
     }
@@ -1171,7 +1151,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     st.borrow_mut().window_visible = false;
                     let _ = ui.hide();
                 } else {
-                    let _ = slint::quit_event_loop();
+                    quit_app(&ui, &st);
                 }
             }
         });
@@ -1583,7 +1563,17 @@ fn main() -> Result<(), slint::PlatformError> {
         };
     }
     slint::run_event_loop_until_quit()?;
-    state.borrow_mut().focus.disable();
-    state.borrow_mut().engine.stop();
+    {
+        let mut s = state.borrow_mut();
+        s.refresh_timer.stop();
+        s.tray_timer.stop();
+        s.startup_update_timer.stop();
+        s.toast_timer.stop();
+        if let Some(mut tray) = s.tray.take() {
+            tray.shutdown();
+        }
+        s.focus.disable();
+        s.engine.stop();
+    }
     Ok(())
 }
