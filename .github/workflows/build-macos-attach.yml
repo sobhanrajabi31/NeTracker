@@ -77,10 +77,10 @@ jobs:
         include:
           - name: macOS Apple Silicon
             target: aarch64-apple-darwin
-            artifact: Netracker-macOS-ARM64
+            artifact: NeTracker-macOS-ARM64
           - name: macOS Intel
             target: x86_64-apple-darwin
-            artifact: Netracker-macOS-Intel
+            artifact: NeTracker-macOS-Intel
 
     steps:
       - name: Checkout tag
@@ -125,13 +125,13 @@ jobs:
         run: |
           set -e
 
-          APP="Netracker.app"
+          APP="NeTracker.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist
 
-          cp "target/${{ matrix.target }}/release/netracker" "$APP/Contents/MacOS/Netracker"
-          cp "target/${{ matrix.target }}/release/netracker-updater" "$APP/Contents/MacOS/netracker-updater"
+          cp "target/${{ matrix.target }}/release/netracker" "$APP/Contents/MacOS/NeTracker"
+          cp "target/${{ matrix.target }}/release/netracker-updater" "$APP/Contents/MacOS/NeTracker-Updater"
           cp icons/icon.icns "$APP/Contents/Resources/icon.icns"
-          chmod +x "$APP/Contents/MacOS/Netracker" "$APP/Contents/MacOS/netracker-updater"
+          chmod +x "$APP/Contents/MacOS/NeTracker" "$APP/Contents/MacOS/NeTracker-Updater"
 
           cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -141,11 +141,11 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>CFBundleName</key>
-            <string>Netracker</string>
+            <string>NeTracker</string>
             <key>CFBundleDisplayName</key>
-            <string>Netracker</string>
+            <string>NeTracker</string>
             <key>CFBundleExecutable</key>
-            <string>Netracker</string>
+            <string>NeTracker</string>
             <key>CFBundleIdentifier</key>
             <string>app.netracker.desktop</string>
             <key>CFBundlePackageType</key>
@@ -201,24 +201,24 @@ jobs:
             [ -f "$f" ] || continue
             name="$(basename "$f")"
             case "$name" in
-              SHA256SUMS.txt|Netracker-macOS-ARM64.zip|Netracker-macOS-Intel.zip) continue ;;
+              SHA256SUMS.txt|NeTracker-macOS-ARM64.zip|NeTracker-macOS-Intel.zip) continue ;;
               *) cp "$f" checksum-dir/ ;;
             esac
           done
 
-          cp macos-artifacts/Netracker-macOS-ARM64/Netracker-macOS-ARM64.zip checksum-dir/
-          cp macos-artifacts/Netracker-macOS-Intel/Netracker-macOS-Intel.zip checksum-dir/
+          cp macos-artifacts/NeTracker-macOS-ARM64/NeTracker-macOS-ARM64.zip checksum-dir/
+          cp macos-artifacts/NeTracker-macOS-Intel/NeTracker-macOS-Intel.zip checksum-dir/
 
           (cd checksum-dir && sha256sum * > SHA256SUMS.txt)
 
-          gh release delete-asset "$TAG" Netracker-macOS-ARM64.zip --yes 2>/dev/null || true
-          gh release delete-asset "$TAG" Netracker-macOS-Intel.zip --yes 2>/dev/null || true
+          gh release delete-asset "$TAG" NeTracker-macOS-ARM64.zip --yes 2>/dev/null || true
+          gh release delete-asset "$TAG" NeTracker-macOS-Intel.zip --yes 2>/dev/null || true
           gh release delete-asset "$TAG" SHA256SUMS.txt --yes 2>/dev/null || true
           sleep 2
 
           gh release upload "$TAG" \
-            checksum-dir/Netracker-macOS-ARM64.zip \
-            checksum-dir/Netracker-macOS-Intel.zip \
+            checksum-dir/NeTracker-macOS-ARM64.zip \
+            checksum-dir/NeTracker-macOS-Intel.zip \
             checksum-dir/SHA256SUMS.txt \
             --clobber
 

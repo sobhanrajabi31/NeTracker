@@ -10,8 +10,8 @@ use std::{
 pub fn directory() -> Result<PathBuf, String> {
     let dirs = ProjectDirs::from(
         "app",
-        "Netracker",
-        "Netracker",
+        "NeTracker",
+        "NeTracker",
     )
     .ok_or("Unable to locate data directory")?;
 

@@ -40,7 +40,7 @@ static std::thread listener;
 static std::atomic<uint32_t> failure{0};
 
 static wchar_t session_name[] =
-    L"Netracker.Network.7A241B97";
+    L"NeTracker.Network.7A241B97";
 
 static const GUID TCP_GUID = {
     0x9a280ac0, 0xc8e0, 0x11d1,
@@ -111,12 +111,7 @@ static void WINAPI event_callback(EVENT_RECORD* event) {
     }
 }
 
-extern "C" uint32_t nt_start() {
-    const size_t size =
-        sizeof(EVENT_TRACE_PROPERTIES) +
-        sizeof(session_name) +
-        1024;
-
+static EVENT_TRACE_PROPERTIES* init_properties(size_t size) {
     props.assign(size, 0);
 
     auto* p = properties();
@@ -145,11 +140,50 @@ extern "C" uint32_t nt_start() {
     p->LoggerNameOffset =
         sizeof(EVENT_TRACE_PROPERTIES);
 
-    const ULONG result = StartTraceW(
+    return p;
+}
+
+extern "C" uint32_t nt_start() {
+    failure.store(0);
+
+    const size_t size =
+        sizeof(EVENT_TRACE_PROPERTIES) +
+        sizeof(session_name) +
+        1024;
+
+    auto* p = init_properties(size);
+
+    ULONG result = StartTraceW(
         &session,
         session_name,
         p
     );
+
+    // If a previous instance crashed or was killed via Task Manager, its kernel
+    // ETW session stays active (ERROR_ALREADY_EXISTS = 183). Single-instance
+    // guarantees no other NeTracker is running, so stop and recreate it.
+    if (result == ERROR_ALREADY_EXISTS) {
+        std::vector<unsigned char> stop_buf(size, 0);
+        auto* stop_p = reinterpret_cast<EVENT_TRACE_PROPERTIES*>(stop_buf.data());
+        stop_p->Wnode.BufferSize = static_cast<ULONG>(size);
+        stop_p->LoggerNameOffset = sizeof(EVENT_TRACE_PROPERTIES);
+
+        ControlTraceW(
+            0,
+            session_name,
+            stop_p,
+            EVENT_TRACE_CONTROL_STOP
+        );
+
+        Sleep(50);
+
+        p = init_properties(size);
+        result = StartTraceW(
+            &session,
+            session_name,
+            p
+        );
+    }
 
     if (result != ERROR_SUCCESS) {
         session = 0;

@@ -2,6 +2,14 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-22
+
+- **Focus Mode profiles (`src/config.rs`, `src/focus.rs`, `ui/app.slint`, `src/main.rs`, `native/focus_windows.cpp`):** Create, select, and delete named Focus Mode profiles (with delete confirmation dialog and automatic migration of legacy `focus_apps` into `Default`), add `?` help modals explaining WFP connection behavior and QoS DSCP limits, and add a single-file vs. folder-scan import menu (`IFileOpenDialog` + BFS top-down `.exe` priority).
+- **Shared `Always Allowed` profile (`src/config.rs`, `src/focus.rs`, `ui/app.slint`):** Add a shared, reorderable `Always Allowed` app list active across every profile (e.g. Discord, TeamSpeak). Active profile apps receive primary QoS DSCP tiers (`46`/`40`/`34`/`30`), strictly outranking `Always Allowed` tiers (`26`/`18`/`14`/`10`) while preserving internal order in both lists.
+- **Instant `ActiveStore` QoS & WFP download fix (`src/focus.rs`, `src/main.rs`, `native/focus_windows.cpp`):** Switch QoS priority rules from persistent registry writes to RAM-only `New-NetQosPolicy -PolicyStore ActiveStore -DSCPAction` (zero throttling) with background startup cleanup, and permit ICMPv4/ICMPv6 (Path MTU Discovery), DNS/DoT/DHCP on both `CONNECT` and `RECV_ACCEPT`, and the `NT SERVICE\Dnscache` service SID so direct browser downloads never hang while Windows Update stays blocked.
+- **Crash-safe ETW recovery (`native/windows.cpp`):** Automatically stop and recreate an orphaned `NeTracker.Network.7A241B97` kernel ETW session on `ERROR_ALREADY_EXISTS` (`183`) so monitoring resumes immediately after a crash or Task Manager kill.
+- **Consistent `NeTracker` naming (`src/storage.rs`, `src/tray.rs`, `native/windows.cpp`, `src/updater.rs`, `updater/`, `.github/workflows/`, `README.md`):** Standardize `Netracker` -> `NeTracker` and `netracker-updater` -> `NeTracker-Updater` across code, binaries, archives, `ProjectDirs`, and docs while retaining legacy asset fallback during upgrades.
+
 ## [0.3.10] - 2026-12-21
 
 - **Auto-updater (`src/updater.rs`, `updater/`, `Cargo.toml`):** Cross-platform HTTPS update checker (`ureq` + rustls) with strict host allowlisting, 64 KB single-pass streaming download with `SHA256SUMS.txt` constant-time verification, PID-scoped `update-staging-<pid>` cleanup (plus stale-dir pruning), skip-if-identical updater copy with retry, immediate `.old` removal, and dual-mode `netracker-updater` workspace crate (`icons/updater.ico`).

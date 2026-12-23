@@ -1,4 +1,4 @@
-name: Netracker Cross Platform Build
+name: NeTracker Cross Platform Build
 
 on:
   workflow_dispatch:
@@ -215,12 +215,12 @@ jobs:
 
           cp \
             "target/${{ matrix.target }}/release/netracker" \
-            package/netracker
+            package/NeTracker
           cp \
             "target/${{ matrix.target }}/release/netracker-updater" \
-            package/netracker-updater
+            package/NeTracker-Updater
 
-          chmod +x package/netracker package/netracker-updater
+          chmod +x package/NeTracker package/NeTracker-Updater
 
           cp README.md LICENSE package/
           cp icons/icon.png package/
@@ -315,7 +315,7 @@ jobs:
         run: |
           set -e
 
-          APP="Netracker.app"
+          APP="NeTracker.app"
 
           mkdir -p "$APP/Contents/MacOS"
           mkdir -p "$APP/Contents/Resources"
@@ -323,16 +323,16 @@ jobs:
 
           cp \
             "target/${{ matrix.target }}/release/netracker" \
-            "$APP/Contents/MacOS/Netracker"
+            "$APP/Contents/MacOS/NeTracker"
           cp \
             "target/${{ matrix.target }}/release/netracker-updater" \
-            "$APP/Contents/MacOS/netracker-updater"
+            "$APP/Contents/MacOS/NeTracker-Updater"
 
           cp \
             icons/icon.icns \
             "$APP/Contents/Resources/icon.icns"
 
-          chmod +x "$APP/Contents/MacOS/Netracker" "$APP/Contents/MacOS/netracker-updater"
+          chmod +x "$APP/Contents/MacOS/NeTracker" "$APP/Contents/MacOS/NeTracker-Updater"
 
           cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -342,11 +342,11 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>CFBundleName</key>
-            <string>Netracker</string>
+            <string>NeTracker</string>
             <key>CFBundleDisplayName</key>
-            <string>Netracker</string>
+            <string>NeTracker</string>
             <key>CFBundleExecutable</key>
-            <string>Netracker</string>
+            <string>NeTracker</string>
             <key>CFBundleIdentifier</key>
             <string>app.netracker.desktop</string>
             <key>CFBundlePackageType</key>

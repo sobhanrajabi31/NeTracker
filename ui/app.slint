@@ -1,3 +1,10 @@
+export struct FocusProfileItem {
+    id: string,
+    name: string,
+    app-count: int,
+    active: bool,
+}
+
 export struct FocusAppItem {
     name: string,
     path: string,
@@ -440,6 +447,15 @@ export component AppWindow inherits Window {
     in-out property <bool> is-windows: false;
     in-out property <bool> focus-enabled: false;
     in-out property <[FocusAppItem]> focus-apps: [];
+    in-out property <[FocusAppItem]> focus-shared-apps: [];
+    in-out property <[FocusProfileItem]> focus-profiles: [];
+    in-out property <string> active-focus-profile-id: "default";
+    in-out property <string> active-focus-profile-name: "Default";
+    in-out property <bool> adding-focus-profile: false;
+    in-out property <string> new-profile-name: "";
+    in-out property <int> focus-help-modal: 0; // 0=closed, 1=Focus Mode help, 2=Profiles & priority help
+    in-out property <bool> focus-add-modal-open: false;
+    in-out property <bool> focus-delete-confirm-open: false;
     in-out property <string> focus-error: "";
     in-out property <bool> is-maximized: false;
     in-out property <bool> dark-mode: true;
@@ -518,9 +534,17 @@ export component AppWindow inherits Window {
     callback dismiss-update-modal();
     callback toggle-focus(bool);
     callback focus-add-exe();
+    callback focus-add-folder();
     callback focus-remove(int);
     callback focus-move-up(int);
     callback focus-move-down(int);
+    callback focus-select-profile(string);
+    callback focus-create-profile(string);
+    callback focus-delete-profile(string);
+    callback focus-shared-add-exe();
+    callback focus-shared-remove(int);
+    callback focus-shared-move-up(int);
+    callback focus-shared-move-down(int);
     callback drag-window();
     callback drag-resize(int);
     callback minimize-window();
@@ -1595,6 +1619,27 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
+                                    Rectangle {
+                                        width: 22px;
+                                        height: 22px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 11px;
+                                        background: help-focus-touch.has-hover ? c-raised : c-surface;
+                                        border-width: 1px;
+                                        border-color: help-focus-touch.has-hover ? c-green : c-line;
+                                        Text {
+                                            text: "?";
+                                            color: help-focus-touch.has-hover ? c-green : c-muted;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        help-focus-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.focus-help-modal = 1; }
+                                        }
+                                    }
                                 }
 
                                 ToggleSwitch {
@@ -1641,15 +1686,13 @@ export component AppWindow inherits Window {
                                     padding: 14px;
                                     spacing: 4px;
                                     Text {
-                                        text: focus-enabled ? "Focus Mode active" : "Focus Mode inactive";
+                                        text: focus-enabled ? ("Focus Mode active — " + active-focus-profile-name) : "Focus Mode inactive";
                                         color: focus-enabled ? c-green : c-text;
                                         font-size: 13px;
                                         font-weight: 600;
                                     }
                                     Text {
-                                        text: focus-apps.length <= 1
-                                            ? "Blocks all other apps so the selected executable has exclusive internet access."
-                                            : "Blocks all other apps. Higher-ranked apps (#1 first) receive higher QoS network priority.";
+                                        text: "Active profile apps always get top priority; Always Allowed apps stay connected at lower priority.";
                                         color: c-muted;
                                         font-size: 12px;
                                         wrap: word-wrap;
@@ -1673,14 +1716,223 @@ export component AppWindow inherits Window {
                                 }
                             }
 
+                            // Profiles selector card
+                            if is-windows: Rectangle {
+                                border-radius: 12px;
+                                background: c-surface;
+                                border-width: 1px;
+                                border-color: c-line;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 10px;
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: start;
+                                            Text {
+                                                text: "Profiles";
+                                                color: c-text;
+                                                font-size: 13px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                            Rectangle {
+                                                width: 20px;
+                                                height: 20px;
+                                                y: (parent.height - self.height) / 2;
+                                                border-radius: 10px;
+                                                background: help-prof-touch.has-hover ? c-raised : c-bg;
+                                                border-width: 1px;
+                                                border-color: help-prof-touch.has-hover ? c-green : c-line;
+                                                Text {
+                                                    text: "?";
+                                                    color: help-prof-touch.has-hover ? c-green : c-muted;
+                                                    font-size: 11px;
+                                                    font-weight: 600;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                help-prof-touch := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.focus-help-modal = 2; }
+                                                }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            if focus-profiles.length > 1: ActionButton {
+                                                label: "Delete";
+                                                bg-color: transparent;
+                                                bg-hover: c-raised;
+                                                border-clr: c-line;
+                                                text-clr: c-danger;
+                                                height: 28px;
+                                                clicked => { root.focus-delete-confirm-open = true; }
+                                            }
+                                            ActionButton {
+                                                label: adding-focus-profile ? "Close" : "+ New profile";
+                                                bg-color: c-bg;
+                                                bg-hover: c-raised;
+                                                border-clr: c-line;
+                                                text-clr: c-text;
+                                                height: 28px;
+                                                clicked => {
+                                                    root.adding-focus-profile = !root.adding-focus-profile;
+                                                    if (!root.adding-focus-profile) {
+                                                        root.new-profile-name = "";
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if adding-focus-profile: HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: 32px;
+                                            border-radius: 8px;
+                                            background: c-bg;
+                                            border-width: 1px;
+                                            border-color: profile-input.has-focus ? c-green : c-line;
+
+                                            profile-input := TextInput {
+                                                x: 10px;
+                                                y: 0px;
+                                                width: parent.width - 20px;
+                                                height: parent.height;
+                                                text <=> root.new-profile-name;
+                                                color: c-text;
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                                single-line: true;
+                                                accepted => {
+                                                    if (root.new-profile-name != "") {
+                                                        root.focus-create-profile(root.new-profile-name);
+                                                        root.new-profile-name = "";
+                                                        root.adding-focus-profile = false;
+                                                    }
+                                                }
+                                            }
+
+                                            if root.new-profile-name == "": Text {
+                                                x: 10px;
+                                                y: 0px;
+                                                width: parent.width - 20px;
+                                                height: parent.height;
+                                                text: "Profile name (e.g. Counter-Strike 2)";
+                                                color: c-muted;
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        ActionButton {
+                                            label: "Create";
+                                            bg-color: c-green;
+                                            bg-hover: c-green;
+                                            border-clr: c-green;
+                                            text-clr: c-on-accent;
+                                            height: 32px;
+                                            clicked => {
+                                                if (root.new-profile-name != "") {
+                                                    root.focus-create-profile(root.new-profile-name);
+                                                    root.new-profile-name = "";
+                                                    root.adding-focus-profile = false;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Flickable {
+                                        height: 34px;
+                                        content-width: profiles-row.preferred-width;
+                                        content-height: self.height;
+
+                                        profiles-row := HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: start;
+
+                                            for prof in focus-profiles: Rectangle {
+                                                height: 30px;
+                                                y: (parent.height - self.height) / 2;
+                                                border-radius: 9px;
+                                                background: prof.active ? (dark-mode ? #11241E : #E6F5EF) : (prof-touch.has-hover ? c-raised : c-bg);
+                                                border-width: 1px;
+                                                border-color: prof.active ? c-green : c-line;
+
+                                                HorizontalLayout {
+                                                    padding-left: 11px;
+                                                    padding-right: 9px;
+                                                    spacing: 6px;
+                                                    Text {
+                                                        text: prof.name;
+                                                        color: prof.active ? c-green : c-text;
+                                                        font-size: 12px;
+                                                        font-weight: prof.active ? 600 : 500;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    Rectangle {
+                                                        height: 18px;
+                                                        y: (parent.height - self.height) / 2;
+                                                        border-radius: 9px;
+                                                        background: prof.active ? c-green : c-surface;
+                                                        HorizontalLayout {
+                                                            padding-left: 6px;
+                                                            padding-right: 6px;
+                                                            Text {
+                                                                text: prof.app-count;
+                                                                color: prof.active ? c-on-accent : c-muted;
+                                                                font-size: 10px;
+                                                                font-weight: 600;
+                                                                vertical-alignment: center;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                prof-touch := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.focus-select-profile(prof.id); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             if is-windows: HorizontalLayout {
                                 alignment: space-between;
-                                Text {
-                                    text: "Allowed applications";
-                                    color: c-text;
-                                    font-size: 14px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Text {
+                                        text: active-focus-profile-name;
+                                        color: c-text;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        height: 20px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 10px;
+                                        background: dark-mode ? #11241E : #E6F5EF;
+                                        border-width: 1px;
+                                        border-color: c-green;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            Text {
+                                                text: "Primary priority";
+                                                color: c-green;
+                                                font-size: 10px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
                                 }
                                 ActionButton {
                                     label: "+ Add .exe";
@@ -1688,7 +1940,7 @@ export component AppWindow inherits Window {
                                     bg-hover: c-raised;
                                     border-clr: c-line;
                                     text-clr: c-text;
-                                    clicked => { root.focus-add-exe(); }
+                                    clicked => { root.focus-add-modal-open = true; }
                                 }
                             }
 
@@ -1698,10 +1950,10 @@ export component AppWindow inherits Window {
                                 border-width: 1px;
                                 border-color: c-line;
                                 VerticalLayout {
-                                    padding: 24px;
+                                    padding: 20px;
                                     alignment: center;
                                     Text {
-                                        text: "No applications added yet. Click \"+ Add .exe\" to choose an app.";
+                                        text: "No applications in this profile yet. Click \"+ Add .exe\" to add one.";
                                         color: c-muted;
                                         font-size: 12px;
                                         horizontal-alignment: center;
@@ -1814,6 +2066,184 @@ export component AppWindow inherits Window {
                                             height: 28px;
                                             y: (parent.height - self.height) / 2;
                                             clicked => { root.focus-remove(idx); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Shared "Always Allowed" profile section
+                            if is-windows: Rectangle { height: 1px; background: c-line; }
+
+                            if is-windows: HorizontalLayout {
+                                alignment: space-between;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Text {
+                                        text: "Always Allowed";
+                                        color: c-text;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        height: 20px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 10px;
+                                        background: c-surface;
+                                        border-width: 1px;
+                                        border-color: c-line;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            Text {
+                                                text: "Shared · Lower priority";
+                                                color: c-blue;
+                                                font-size: 10px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                                ActionButton {
+                                    label: "+ Add .exe";
+                                    bg-color: c-surface;
+                                    bg-hover: c-raised;
+                                    border-clr: c-line;
+                                    text-clr: c-text;
+                                    clicked => { root.focus-shared-add-exe(); }
+                                }
+                            }
+
+                            if is-windows: Text {
+                                text: "Shared across every profile (e.g. Discord, TeamSpeak). Always prioritized below the active profile.";
+                                color: c-muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+
+                            if is-windows && focus-shared-apps.length == 0: Rectangle {
+                                border-radius: 12px;
+                                background: c-surface;
+                                border-width: 1px;
+                                border-color: c-line;
+                                VerticalLayout {
+                                    padding: 16px;
+                                    alignment: center;
+                                    Text {
+                                        text: "No shared apps added yet.";
+                                        color: c-muted;
+                                        font-size: 12px;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if is-windows: VerticalLayout {
+                                spacing: 8px;
+                                for item[idx] in focus-shared-apps: Rectangle {
+                                    height: 58px;
+                                    border-radius: 12px;
+                                    background: c-surface;
+                                    border-width: 1px;
+                                    border-color: c-line;
+
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 10px;
+                                        spacing: 10px;
+
+                                        Rectangle {
+                                            width: 30px;
+                                            height: 24px;
+                                            y: (parent.height - self.height) / 2;
+                                            border-radius: 7px;
+                                            background: c-bg;
+                                            border-width: 1px;
+                                            border-color: c-line;
+                                            Text {
+                                                text: "#" + item.rank;
+                                                color: c-blue;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            alignment: center;
+                                            spacing: 2px;
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                alignment: start;
+                                                Text {
+                                                    text: item.name;
+                                                    color: c-text;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+                                                Rectangle {
+                                                    height: 18px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    border-radius: 9px;
+                                                    background: c-bg;
+                                                    border-width: 1px;
+                                                    border-color: c-line;
+                                                    HorizontalLayout {
+                                                        padding-left: 7px;
+                                                        padding-right: 7px;
+                                                        Text {
+                                                            text: item.priority-label;
+                                                            color: c-blue;
+                                                            font-size: 10px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                text: item.path;
+                                                color: c-muted;
+                                                font-size: 11px;
+                                                overflow: elide;
+                                            }
+                                        }
+
+                                        if focus-shared-apps.length > 1: ActionButton {
+                                            label: "↑";
+                                            bg-color: c-bg;
+                                            bg-hover: c-raised;
+                                            border-clr: c-line;
+                                            text-clr: idx > 0 ? c-text : c-muted;
+                                            height: 28px;
+                                            y: (parent.height - self.height) / 2;
+                                            clicked => { if (idx > 0) { root.focus-shared-move-up(idx); } }
+                                        }
+                                        if focus-shared-apps.length > 1: ActionButton {
+                                            label: "↓";
+                                            bg-color: c-bg;
+                                            bg-hover: c-raised;
+                                            border-clr: c-line;
+                                            text-clr: idx < focus-shared-apps.length - 1 ? c-text : c-muted;
+                                            height: 28px;
+                                            y: (parent.height - self.height) / 2;
+                                            clicked => { if (idx < focus-shared-apps.length - 1) { root.focus-shared-move-down(idx); } }
+                                        }
+                                        ActionButton {
+                                            label: "×";
+                                            bg-color: transparent;
+                                            bg-hover: c-raised;
+                                            border-clr: transparent;
+                                            text-clr: c-danger;
+                                            height: 28px;
+                                            y: (parent.height - self.height) / 2;
+                                            clicked => { root.focus-shared-remove(idx); }
                                         }
                                     }
                                 }
@@ -2761,6 +3191,295 @@ export component AppWindow inherits Window {
                         border-clr: c-green;
                         text-clr: c-on-accent;
                         clicked => { root.install-update(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Focus Mode help modal
+    if focus-help-modal > 0: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000080;
+
+        TouchArea {
+            clicked => { root.focus-help-modal = 0; }
+        }
+
+        Rectangle {
+            width: min(400px, root.width - 36px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            height: focus-help-layout.preferred-height;
+            border-radius: 16px;
+            background: c-surface;
+            border-width: 1px;
+            border-color: c-line;
+
+            TouchArea {}
+
+            focus-help-layout := VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                Text {
+                    text: focus-help-modal == 1 ? "How Focus Mode works" : "Profiles & priority limits";
+                    color: c-text;
+                    font-size: 16px;
+                    font-weight: 600;
+                }
+
+                if focus-help-modal == 1: VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Focus Mode uses Windows Filtering Platform (WFP) dynamic sessions so only apps in your active profile and Always Allowed can open new internet connections.";
+                        color: c-muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        border-radius: 10px;
+                        background: dark-mode ? #231D10 : #FEF7E6;
+                        border-width: 1px;
+                        border-color: dark-mode ? #6B4F12 : #F2D08A;
+                        HorizontalLayout {
+                            padding: 10px;
+                            Text {
+                                text: "Note: Focus Mode blocks new connections only. Downloads or TCP connections already open before enabling Focus Mode may keep running until closed or disconnected — close background apps first for best results.";
+                                color: dark-mode ? #F5C96B : #8A5A00;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Text {
+                        text: "All firewall filters are removed automatically when NeTracker closes or crashes.";
+                        color: c-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if focus-help-modal == 2: VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Active profile apps receive higher QoS DSCP priority tiers (46/40/34/30) than shared Always Allowed apps (26/18/14/10). Only one profile can be active at a time.";
+                        color: c-muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        border-radius: 10px;
+                        background: dark-mode ? #231D10 : #FEF7E6;
+                        border-width: 1px;
+                        border-color: dark-mode ? #6B4F12 : #F2D08A;
+                        HorizontalLayout {
+                            padding: 10px;
+                            Text {
+                                text: "Important: QoS DSCP only tags outbound (upload) packets — it can help streaming, voice, or uploads on Wi-Fi (WMM) and QoS routers, but it has no effect on inbound (download) traffic and many ISPs ignore DSCP tags. Priority is not guaranteed; blocking unused apps with Focus Mode is the primary protection.";
+                                color: dark-mode ? #F5C96B : #8A5A00;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Shaping inbound (download) traffic requires a Microsoft-signed Windows kernel driver (EV/WHQL), which adds significant cost and complexity outside this project's current scope — it may be considered in the future.";
+                        color: c-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    ActionButton {
+                        label: "Got it";
+                        bg-color: c-green;
+                        bg-hover: c-green;
+                        border-clr: c-green;
+                        text-clr: c-on-accent;
+                        clicked => { root.focus-help-modal = 0; }
+                    }
+                }
+            }
+        }
+    }
+
+    // Delete profile confirmation modal
+    if focus-delete-confirm-open: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000080;
+
+        TouchArea {
+            clicked => { root.focus-delete-confirm-open = false; }
+        }
+
+        Rectangle {
+            width: min(360px, root.width - 36px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            height: focus-del-layout.preferred-height;
+            border-radius: 16px;
+            background: c-surface;
+            border-width: 1px;
+            border-color: c-line;
+
+            TouchArea {}
+
+            focus-del-layout := VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                Text {
+                    text: "Delete profile?";
+                    color: c-text;
+                    font-size: 16px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Delete \"" + active-focus-profile-name + "\" and remove its application list? This cannot be undone.";
+                    color: c-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    ActionButton {
+                        label: "Cancel";
+                        bg-color: c-bg;
+                        bg-hover: c-raised;
+                        border-clr: c-line;
+                        text-clr: c-text;
+                        clicked => { root.focus-delete-confirm-open = false; }
+                    }
+                    ActionButton {
+                        label: "Delete profile";
+                        bg-color: c-danger;
+                        bg-hover: c-danger;
+                        border-clr: c-danger;
+                        text-clr: #FFFFFF;
+                        clicked => {
+                            root.focus-delete-confirm-open = false;
+                            root.focus-delete-profile(root.active-focus-profile-id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Add single .exe or scan folder modal
+    if focus-add-modal-open: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000080;
+
+        TouchArea {
+            clicked => { root.focus-add-modal-open = false; }
+        }
+
+        Rectangle {
+            width: min(400px, root.width - 36px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            height: focus-add-layout.preferred-height;
+            border-radius: 16px;
+            background: c-surface;
+            border-width: 1px;
+            border-color: c-line;
+
+            TouchArea {}
+
+            focus-add-layout := VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+
+                Text {
+                    text: "Add to Focus Mode";
+                    color: c-text;
+                    font-size: 16px;
+                    font-weight: 600;
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: add-file-touch.has-hover ? c-raised : c-bg;
+                    border-width: 1px;
+                    border-color: add-file-touch.has-hover ? c-green : c-line;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 3px;
+                        Text {
+                            text: "Single executable (.exe)";
+                            color: c-text;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Pick one .exe file to add to \"" + active-focus-profile-name + "\".";
+                            color: c-muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    add-file-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.focus-add-modal-open = false;
+                            root.focus-add-exe();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 12px;
+                    background: add-folder-touch.has-hover ? c-raised : c-bg;
+                    border-width: 1px;
+                    border-color: add-folder-touch.has-hover ? c-green : c-line;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 3px;
+                        Text {
+                            text: "Scan a folder (new profile)";
+                            color: c-text;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Creates a new profile named after the folder and adds every .exe inside, ranked from top-level folder downward.";
+                            color: c-muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    add-folder-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.focus-add-modal-open = false;
+                            root.focus-add-folder();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    ActionButton {
+                        label: "Cancel";
+                        bg-color: c-bg;
+                        bg-hover: c-raised;
+                        border-clr: c-line;
+                        text-clr: c-text;
+                        clicked => { root.focus-add-modal-open = false; }
                     }
                 }
             }
