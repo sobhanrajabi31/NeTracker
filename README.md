@@ -12,7 +12,7 @@ Windows services, updaters, and background apps often download or upload silentl
 
 ## Features
 
-- **Gaming Focus Mode & Low-Ping Control (Windows):** **Stops silent background downloads and uploads from Windows services, updaters, and idle apps that cause lag and ping spikes in online games.** Uses crash-safe kernel WFP dynamic sessions (`FWPM_SESSION_FLAG_DYNAMIC`) so only your active per-game profile and shared **Always Allowed** apps (e.g. Discord, TeamSpeak) keep internet access, with two-tier QoS DSCP priority (`46`/`40`/`34`/`30` for the active profile; `26`/`18`/`14`/`10` for `Always Allowed`). All firewall filters clear automatically on exit or crash.
+- **Gaming Focus Mode (Windows):** Block silent background apps via crash-safe kernel WFP sessions with per-game profiles, folder auto-scan, shared **Always Allowed** tier, and outbound QoS priority — see [Focus Mode](#focus-mode-windows).
 - Live per-application download/upload counters and smooth HiDPI 60s bandwidth chart with hover tooltip
 - Responsive 5-tab layout (`Overview`, `Applications`, `Focus`, `Settings`, `About`): sidebar on wide screens, bottom bar when narrow
 - Expandable per-application breakdown rows (down/up share, live rates, process name)
@@ -22,6 +22,15 @@ Windows services, updaters, and background apps often download or upload silentl
 - Dark and light themes with vector branding
 - Independent monitoring thread; stops completely on exit
 - No WebView2/WebKitGTK, persistent service, cloud sync, or telemetry
+
+## Focus Mode (Windows)
+
+Windows services, updaters, and background apps often download or upload silently, spiking ping in online games. **Focus Mode** uses Windows Filtering Platform (WFP) dynamic sessions to block all non-essential apps so only your allowed executables use the network.
+
+- **Per-game profiles & folder scan:** Create, switch, and delete named profiles (with delete confirmation; one active at a time). Add a single `.exe` to the active profile, or scan a game/app folder to create a new profile named after the folder with every `.exe` inside ranked top-down by directory depth.
+- **Shared `Always Allowed` tier:** Keep apps like Discord or TeamSpeak connected across every profile without duplicating them. Every active profile app strictly outranks `Always Allowed`.
+- **Outbound QoS priority (`ActiveStore`) & limits:** Applies RAM-only DSCP tags (`46`/`40`/`34`/`30` for the active profile; `26`/`18`/`14`/`10` for `Always Allowed`) with zero speed throttling. DSCP only tags **outbound (upload)** packets — it can help streaming, voice, or uploads on Wi-Fi (WMM) and QoS-capable routers, does **not** affect inbound (download) traffic, and many ISPs ignore DSCP tags. Shaping inbound traffic requires a Microsoft-signed kernel driver (EV/WHQL), which adds significant cost and complexity outside the current scope (may be considered later).
+- **Connection behavior & crash safety:** WFP blocks **new** connections only, so already-open downloads/TCP streams may continue until closed (close background apps before enabling for best results). Loopback, ICMPv4/ICMPv6 (Path MTU Discovery), DNS/DoT/DHCP, and `NT SERVICE\Dnscache` remain allowed while Windows Update stays blocked. `FWPM_SESSION_FLAG_DYNAMIC`, RAM-only `ActiveStore` policies, and ETW error `183` auto-recovery ensure network access and monitoring recover cleanly after exit or Task Manager kill.
 
 ## Platform Support
 

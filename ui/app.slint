@@ -3286,6 +3286,12 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                    Text {
+                        text: "Shaping inbound (download) traffic requires a Microsoft-signed Windows kernel driver (EV/WHQL), which adds significant cost and complexity outside this project's current scope — it may be considered in the future.";
+                        color: c-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
                 }
 
                 HorizontalLayout {
