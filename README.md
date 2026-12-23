@@ -1,3 +1,5 @@
+![NeTracker Light & Dark UI Preview](assets/preview.jpg)
+
 # NeTracker `v0.4.0`
 
 **See where your data goes.**
@@ -101,7 +103,7 @@ On every push to `main`/`master` (or manual dispatch), `.github/workflows/build.
 1. Verifies the version from `Cargo.toml`.
 2. Builds 5 artifacts: `NeTracker-Windows-x64.zip`, `NeTracker-Linux-x64.tar.gz`, `NeTracker-macOS-ARM64.zip`, `NeTracker-macOS-Intel.zip`, and `NeTracker-Source.zip`.
 3. `main`/`master` publishes official `v<version>` releases; `fix/**`, `feat/**`, `hotfix/**`, and `stage/**` publish `v<version>-test` pre-releases with `SHA256SUMS.txt` and extracted notes from [CHANGELOG.md](CHANGELOG.md). Existing releases and tags are never deleted.
-4. Official (non-prerelease) releases auto-update the version badge on line 1 of `README.md`, and `.github/workflows/sync-release-notes.yml` keeps release notes and the README version synced. Every workflow run prunes previous completed Actions runs and artifacts while keeping only the latest run (`retention-days: 7`).
+4. Official (non-prerelease) releases auto-update the version badge in `README.md`, and `.github/workflows/sync-release-notes.yml` keeps release notes and the README version synced. Every workflow run prunes previous completed Actions runs and artifacts while keeping only the latest run (`retention-days: 7`).
 
 ## Build from Source
 
