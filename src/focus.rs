@@ -107,51 +107,55 @@ mod imp {
             }
         }
 
-        fn clear_qos(&mut self) {
-            for i in 0..self.qos_count.max(32) {
+        fn run_ps(script: &str) {
+            let _ = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    script,
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+
+        pub fn cleanup_stale() {
+            Self::run_ps(
+                "Remove-NetQosPolicy -Name 'NeTrackerFocus_*' -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue | Out-Null",
+            );
+            for i in 0..32 {
                 let key = format!(r"{}\NeTrackerFocus_{}", QOS_BASE, i);
                 let _ = Command::new("reg")
                     .args(["delete", &key, "/f"])
                     .creation_flags(CREATE_NO_WINDOW)
                     .output();
             }
+        }
+
+        fn clear_qos(&mut self) {
+            Self::run_ps(
+                "Remove-NetQosPolicy -Name 'NeTrackerFocus_*' -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue | Out-Null",
+            );
             self.qos_count = 0;
         }
 
         fn apply_qos(&mut self, merged: &[(String, &'static str)]) {
-            self.clear_qos();
+            let mut script = String::from(
+                "Remove-NetQosPolicy -Name 'NeTrackerFocus_*' -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue | Out-Null;",
+            );
             for (idx, (path, dscp)) in merged.iter().enumerate() {
                 let Some(file_name) = Path::new(path).file_name().and_then(|n| n.to_str()) else {
                     continue;
                 };
-                let key = format!(r"{}\NeTrackerFocus_{}", QOS_BASE, idx);
-                let _ = Command::new("reg")
-                    .args(["add", &key, "/v", "Version", "/t", "REG_SZ", "/d", "1.0", "/f"])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output();
-                let _ = Command::new("reg")
-                    .args([
-                        "add",
-                        &key,
-                        "/v",
-                        "Application Name",
-                        "/t",
-                        "REG_SZ",
-                        "/d",
-                        file_name,
-                        "/f",
-                    ])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output();
-                let _ = Command::new("reg")
-                    .args(["add", &key, "/v", "Protocol", "/t", "REG_SZ", "/d", "*", "/f"])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output();
-                let _ = Command::new("reg")
-                    .args(["add", &key, "/v", "DSCP Value", "/t", "REG_SZ", "/d", dscp, "/f"])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output();
+                let escaped = file_name.replace('\'', "''");
+                script.push_str(&format!(
+                    "New-NetQosPolicy -Name 'NeTrackerFocus_{}' -PolicyStore ActiveStore -AppPathNameMatchCondition '{}' -IPProtocolMatchCondition Both -DSCPAction {} -ErrorAction SilentlyContinue | Out-Null;",
+                    idx, escaped, dscp
+                ));
             }
+            Self::run_ps(&script);
             self.qos_count = merged.len();
         }
 
@@ -215,6 +219,8 @@ mod imp {
         pub fn pick_exe() -> Option<String> {
             None
         }
+
+        pub fn cleanup_stale() {}
 
         pub fn enable(
             &mut self,
