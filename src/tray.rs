@@ -1,8 +1,8 @@
 use std::sync::mpsc::{self, Receiver};
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "windows"))]
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "windows"))]
 const DOUBLE_CLICK_MS: u64 = 400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
