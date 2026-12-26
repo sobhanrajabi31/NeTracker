@@ -1,6 +1,6 @@
 ![NeTracker Light & Dark UI Preview](assets/preview.jpg)
 
-# NeTracker `v0.4.2`
+# NeTracker `v0.4.3`
 
 **See where your data goes.**
 
