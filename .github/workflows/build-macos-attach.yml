@@ -191,6 +191,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.resolve.outputs.tag }}
+          UPDATER_SIGNING_KEY: ${{ secrets.UPDATER_SIGNING_KEY }}
         run: |
           set -euo pipefail
 
@@ -201,7 +202,7 @@ jobs:
             [ -f "$f" ] || continue
             name="$(basename "$f")"
             case "$name" in
-              SHA256SUMS.txt|NeTracker-macOS-ARM64.zip|NeTracker-macOS-Intel.zip) continue ;;
+              SHA256SUMS.txt|SHA256SUMS.txt.sig|NeTracker-macOS-ARM64.zip|NeTracker-macOS-Intel.zip) continue ;;
               *) cp "$f" checksum-dir/ ;;
             esac
           done
@@ -211,15 +212,26 @@ jobs:
 
           (cd checksum-dir && sha256sum * > SHA256SUMS.txt)
 
+          if [ -z "${UPDATER_SIGNING_KEY:-}" ]; then
+            echo "UPDATER_SIGNING_KEY secret is not configured." >&2
+            exit 1
+          fi
+          printf '%s\n' "$UPDATER_SIGNING_KEY" > /tmp/signing-key.pem
+          chmod 600 /tmp/signing-key.pem
+          openssl pkeyutl -sign -inkey /tmp/signing-key.pem -rawin -in checksum-dir/SHA256SUMS.txt -out checksum-dir/SHA256SUMS.txt.sig
+          rm -f /tmp/signing-key.pem
+
           gh release delete-asset "$TAG" NeTracker-macOS-ARM64.zip --yes 2>/dev/null || true
           gh release delete-asset "$TAG" NeTracker-macOS-Intel.zip --yes 2>/dev/null || true
           gh release delete-asset "$TAG" SHA256SUMS.txt --yes 2>/dev/null || true
+          gh release delete-asset "$TAG" SHA256SUMS.txt.sig --yes 2>/dev/null || true
           sleep 2
 
           gh release upload "$TAG" \
             checksum-dir/NeTracker-macOS-ARM64.zip \
             checksum-dir/NeTracker-macOS-Intel.zip \
             checksum-dir/SHA256SUMS.txt \
+            checksum-dir/SHA256SUMS.txt.sig \
             --clobber
 
           gh release view "$TAG" --json body --jq '.body' > current_notes.md

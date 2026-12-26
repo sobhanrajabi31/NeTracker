@@ -66,6 +66,35 @@ fn main() {
         .unwrap_or(100)
         .clamp(10, 2048);
     println!("cargo:rustc-env=NETRACKER_MAX_ASSET_MB={}", max_asset_mb);
+
+    let prerelease_num = cargo_text
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim();
+            let rest = trimmed.strip_prefix("prerelease_num")?.trim();
+            let rest = rest.strip_prefix('=')?.trim();
+            let val = rest.split('#').next()?.trim();
+            val.parse::<u64>().ok()
+        })
+        .unwrap_or(1)
+        .max(1);
+    println!("cargo:rustc-env=NETRACKER_PRERELEASE_NUM={}", prerelease_num);
+
+    let updater_public_key = cargo_text
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim();
+            let rest = trimmed.strip_prefix("updater_public_key")?.trim();
+            let rest = rest.strip_prefix('=')?.trim();
+            let val = rest.trim_matches('"').trim();
+            (!val.is_empty()).then(|| val.to_string())
+        })
+        .expect("updater_public_key must be set in Cargo.toml");
+    assert!(
+        updater_public_key.len() == 64 && updater_public_key.bytes().all(|b| b.is_ascii_hexdigit()),
+        "updater_public_key must be exactly 64 hex characters"
+    );
+    println!("cargo:rustc-env=NETRACKER_UPDATER_PUBLIC_KEY={}", updater_public_key);
     println!("cargo:rerun-if-changed=Cargo.toml");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

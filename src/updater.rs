@@ -4,7 +4,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::mpsc::Sender,
     time::{Duration, Instant},
 };
@@ -20,6 +20,7 @@ const ALLOWED_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024; // 1 MB
+const MAX_SIG_BYTES: u64 = 128; // Ed25519 signature is 64 bytes
 const MAX_API_JSON_BYTES: u64 = 4 * 1024 * 1024; // 4 MB
 const STARTUP_CACHE_TTL_SECS: u64 = 1800; // 30 minutes
 const STREAM_BUF_SIZE: usize = 64 * 1024; // 64 KB
@@ -53,6 +54,7 @@ pub struct ReleaseInfo {
     pub asset_name: String,
     pub asset_url: String,
     pub checksums_url: String,
+    pub checksums_sig_url: String,
 }
 
 impl ReleaseInfo {
@@ -128,6 +130,13 @@ pub fn is_current_prerelease() -> bool {
     env!("NETRACKER_IS_PRERELEASE") == "true"
 }
 
+pub fn current_prerelease_num() -> u64 {
+    env!("NETRACKER_PRERELEASE_NUM")
+        .parse::<u64>()
+        .unwrap_or(1)
+        .max(1)
+}
+
 pub fn current_git_sha() -> &'static str {
     env!("NETRACKER_GIT_SHA")
 }
@@ -138,7 +147,7 @@ pub fn is_valid_hex_sha(s: &str) -> bool {
 
 pub fn current_base_version() -> String {
     if is_current_prerelease() {
-        format!("{}-test", env!("CARGO_PKG_VERSION"))
+        format!("{}-test.{}", env!("CARGO_PKG_VERSION"), current_prerelease_num())
     } else {
         env!("CARGO_PKG_VERSION").to_string()
     }
@@ -208,6 +217,47 @@ fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
     let minor = parts.next()?.parse().ok()?;
     let patch = parts.next().unwrap_or("0").parse().ok()?;
     Some((major, minor, patch))
+}
+
+fn parse_prerelease_num(version: &str) -> Option<u64> {
+    let clean = version.trim().trim_start_matches(['v', 'V']);
+    let without_meta = clean.split('+').next()?;
+    let (_, pre) = without_meta.split_once('-')?;
+    if let Some((_, num)) = pre.rsplit_once('.') {
+        if let Ok(n) = num.parse::<u64>() {
+            return Some(n);
+        }
+    }
+    Some(0)
+}
+
+fn semver_order_key(ver: (u64, u64, u64), is_pre: bool, pre_num: u64) -> (u64, u64, u64, bool, u64) {
+    (ver.0, ver.1, ver.2, !is_pre, if is_pre { pre_num } else { 0 })
+}
+
+fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
+    let s = hex.trim();
+    if s.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+fn verify_checksums_signature(
+    checksums_bytes: &[u8],
+    sig_bytes: &[u8],
+    pub_key: &[u8; 32],
+) -> Result<(), String> {
+    if sig_bytes.len() != 64 {
+        return Err("Invalid Ed25519 signature length.".into());
+    }
+    let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pub_key);
+    key.verify(checksums_bytes, sig_bytes)
+        .map_err(|_| "Update signature verification failed. Aborted.".to_string())
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -282,16 +332,17 @@ enum UpdateDecision<T> {
 fn decide_update<T: Clone>(
     local_ver: (u64, u64, u64),
     local_is_pre: bool,
+    local_pre_num: u64,
     local_sha: Option<&str>,
     rollback_locked: bool,
     min_rollback_floor: (u64, u64, u64),
     latest_official: Option<((u64, u64, u64), T)>,
-    latest_pre: Option<((u64, u64, u64), Option<String>, T)>,
+    latest_pre: Option<((u64, u64, u64), u64, Option<String>, T)>,
 ) -> UpdateDecision<T> {
     // 1. Official release takes priority: newer version, or same version promoted from -test.
     if let Some((off_ver, off_info)) = &latest_official {
         if *off_ver > local_ver || (*off_ver == local_ver && local_is_pre) {
-            if let Some((pre_ver, _, pre_info)) = &latest_pre {
+            if let Some((pre_ver, _, _, pre_info)) = &latest_pre {
                 if *pre_ver > *off_ver {
                     return UpdateDecision::BothAvailable {
                         official: off_info.clone(),
@@ -312,15 +363,20 @@ fn decide_update<T: Clone>(
         None
     };
 
-    if let Some((pre_ver, pre_sha, pre_info)) = latest_pre {
-        if pre_ver > local_ver {
+    if let Some((pre_ver, pre_num, pre_sha, pre_info)) = latest_pre {
+        if pre_ver > local_ver || (local_is_pre && pre_ver == local_ver && pre_num > local_pre_num)
+        {
             return UpdateDecision::PrereleaseAvailable {
                 prerelease: pre_info,
                 same_version_commit: false,
                 official_rollback,
             };
         }
-        if local_is_pre && pre_ver == local_ver && sha_differs(local_sha, pre_sha.as_deref()) {
+        if local_is_pre
+            && pre_ver == local_ver
+            && pre_num == local_pre_num
+            && sha_differs(local_sha, pre_sha.as_deref())
+        {
             return UpdateDecision::PrereleaseAvailable {
                 prerelease: pre_info,
                 same_version_commit: true,
@@ -346,6 +402,7 @@ fn extract_release_info(item: &serde_json::Value, is_prerelease: bool) -> Option
     }
     let assets = item.get("assets").and_then(|v| v.as_array())?;
     let mut checksums_url: Option<String> = None;
+    let mut checksums_sig_url: Option<String> = None;
     let mut chosen_asset: Option<(&'static str, String)> = None;
 
     for candidate in asset_candidates() {
@@ -360,17 +417,28 @@ fn extract_release_info(item: &serde_json::Value, is_prerelease: bool) -> Option
     }
 
     for a in assets {
-        if a.get("name").and_then(|v| v.as_str()) == Some("SHA256SUMS.txt") {
-            if let Some(url) = a.get("browser_download_url").and_then(|v| v.as_str()) {
-                checksums_url = Some(url.to_string());
+        match a.get("name").and_then(|v| v.as_str()) {
+            Some("SHA256SUMS.txt") => {
+                if let Some(url) = a.get("browser_download_url").and_then(|v| v.as_str()) {
+                    checksums_url = Some(url.to_string());
+                }
             }
-            break;
+            Some("SHA256SUMS.txt.sig") => {
+                if let Some(url) = a.get("browser_download_url").and_then(|v| v.as_str()) {
+                    checksums_sig_url = Some(url.to_string());
+                }
+            }
+            _ => {}
         }
     }
 
     let (asset_name, asset_url) = chosen_asset?;
     let checksums_url = checksums_url?;
-    if validate_https_url(&asset_url).is_err() || validate_https_url(&checksums_url).is_err() {
+    let checksums_sig_url = checksums_sig_url?;
+    if validate_https_url(&asset_url).is_err()
+        || validate_https_url(&checksums_url).is_err()
+        || validate_https_url(&checksums_sig_url).is_err()
+    {
         return None;
     }
 
@@ -386,6 +454,7 @@ fn extract_release_info(item: &serde_json::Value, is_prerelease: bool) -> Option
         asset_name: asset_name.to_string(),
         asset_url,
         checksums_url,
+        checksums_sig_url,
     })
 }
 
@@ -507,7 +576,7 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
     };
 
     let mut latest_official: Option<((u64, u64, u64), ReleaseInfo)> = None;
-    let mut latest_pre: Option<((u64, u64, u64), Option<String>, ReleaseInfo)> = None;
+    let mut latest_pre: Option<((u64, u64, u64), u64, Option<String>, ReleaseInfo)> = None;
 
     for item in &list {
         if item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -528,9 +597,14 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
         };
 
         if is_pre {
-            if latest_pre.as_ref().map(|(v, _, _)| ver > *v).unwrap_or(true) {
+            let pre_num = parse_prerelease_num(tag).unwrap_or(0);
+            if latest_pre
+                .as_ref()
+                .map(|(v, n, _, _)| (ver, pre_num) > (*v, *n))
+                .unwrap_or(true)
+            {
                 let sha = info.commit_sha.clone();
-                latest_pre = Some((ver, sha, info));
+                latest_pre = Some((ver, pre_num, sha, info));
             }
         } else if latest_official
             .as_ref()
@@ -577,6 +651,12 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
         return;
     };
     let local_is_pre = is_current_prerelease();
+    let local_pre_num = if local_is_pre {
+        current_prerelease_num()
+    } else {
+        0
+    };
+    let local_key = semver_order_key(local_ver, local_is_pre, local_pre_num);
     let local_sha = Some(current_git_sha()).filter(|s| is_valid_hex_sha(s));
 
     let mut effective_floor = compiled_min_rollback_version();
@@ -590,7 +670,16 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
         let Some(ver) = parse_semver(tag) else {
             continue;
         };
-        if ver <= local_ver {
+        let rel_is_pre = item
+            .get("prerelease")
+            .and_then(|v| v.as_bool())
+            .unwrap_or_else(|| tag.contains('-'));
+        let rel_pre_num = if rel_is_pre {
+            parse_prerelease_num(tag).unwrap_or(0)
+        } else {
+            0
+        };
+        if semver_order_key(ver, rel_is_pre, rel_pre_num) <= local_key {
             if let Some(lock) = extract_rollback_lock(item) {
                 if lock > effective_floor {
                     effective_floor = lock;
@@ -602,6 +691,7 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
     let event = match decide_update(
         local_ver,
         local_is_pre,
+        local_pre_num,
         local_sha,
         is_rollback_locked(),
         effective_floor,
@@ -773,15 +863,15 @@ pub fn download_and_launch_updater(
     let agent = build_agent();
     let ua = format!("NeTracker/{}", env!("CARGO_PKG_VERSION"));
 
-    let checksums = match agent
+    let checksums_bytes = match agent
         .get(&info.checksums_url)
         .set("User-Agent", &ua)
         .call()
     {
         Ok(resp) => {
-            let mut text = String::new();
+            let mut bytes = Vec::new();
             let mut limited = resp.into_reader().take(MAX_CHECKSUMS_BYTES);
-            if let Err(e) = limited.read_to_string(&mut text) {
+            if let Err(e) = limited.read_to_end(&mut bytes) {
                 let _ = fs::remove_dir_all(&staging_dir);
                 let _ = tx.send(UpdateEvent::Error(format!(
                     "Failed to read SHA256SUMS.txt: {}",
@@ -789,7 +879,7 @@ pub fn download_and_launch_updater(
                 )));
                 return;
             }
-            text
+            bytes
         }
         Err(e) => {
             let _ = fs::remove_dir_all(&staging_dir);
@@ -799,6 +889,51 @@ pub fn download_and_launch_updater(
             )));
             return;
         }
+    };
+
+    let sig_bytes = match agent
+        .get(&info.checksums_sig_url)
+        .set("User-Agent", &ua)
+        .call()
+    {
+        Ok(resp) => {
+            let mut bytes = Vec::new();
+            let mut limited = resp.into_reader().take(MAX_SIG_BYTES);
+            if let Err(e) = limited.read_to_end(&mut bytes) {
+                let _ = fs::remove_dir_all(&staging_dir);
+                let _ = tx.send(UpdateEvent::Error(format!(
+                    "Failed to read SHA256SUMS.txt.sig: {}",
+                    e
+                )));
+                return;
+            }
+            bytes
+        }
+        Err(e) => {
+            let _ = fs::remove_dir_all(&staging_dir);
+            let _ = tx.send(UpdateEvent::Error(format!(
+                "Failed to fetch SHA256SUMS.txt.sig: {}",
+                e
+            )));
+            return;
+        }
+    };
+
+    let Some(pub_key) = decode_hex_32(env!("NETRACKER_UPDATER_PUBLIC_KEY")) else {
+        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = tx.send(UpdateEvent::Error("Invalid compiled updater public key.".into()));
+        return;
+    };
+    if let Err(e) = verify_checksums_signature(&checksums_bytes, &sig_bytes, &pub_key) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = tx.send(UpdateEvent::Error(e));
+        return;
+    }
+
+    let Ok(checksums) = std::str::from_utf8(&checksums_bytes) else {
+        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = tx.send(UpdateEvent::Error("Invalid UTF-8 in SHA256SUMS.txt.".into()));
+        return;
     };
 
     let Some(expected_hash) = parse_expected_sha256(&checksums, &info.asset_name) else {
@@ -836,17 +971,6 @@ pub fn download_and_launch_updater(
         }
     };
 
-    let updater_dir = data_dir.join("updater");
-    if let Err(e) = fs::create_dir_all(&updater_dir) {
-        let _ = fs::remove_dir_all(&staging_dir);
-        let _ = tx.send(UpdateEvent::Error(format!(
-            "Cannot create updater directory: {}",
-            e
-        )));
-        return;
-    }
-
-    let updater_path = updater_dir.join(updater_bin_name());
     let sibling_updater = current_exe.parent().and_then(|dir| {
         let primary = dir.join(updater_bin_name());
         if primary.is_file() {
@@ -861,33 +985,53 @@ pub fn download_and_launch_updater(
         }
     });
 
-    if let Some(src) = sibling_updater {
-        if !files_identical(&src, &updater_path) {
-            let mut copy_err = None;
-            for attempt in 0..5 {
-                match fs::copy(&src, &updater_path) {
-                    Ok(_) => {
-                        copy_err = None;
-                        break;
-                    }
-                    Err(e) => {
-                        copy_err = Some(e);
+    // On Unix/POSIX, running binaries can be replaced atomically in-place, so prefer
+    // the sibling binary directly to avoid noexec mounts on <data_dir>.
+    #[cfg(unix)]
+    let updater_candidates: Vec<PathBuf> = {
+        let mut list = Vec::new();
+        if let Some(ref src) = sibling_updater {
+            list.push(src.clone());
+        }
+        let fallback = data_dir.join("updater").join(updater_bin_name());
+        if fallback.is_file() {
+            list.push(fallback);
+        }
+        list
+    };
+
+    #[cfg(target_os = "windows")]
+    let updater_candidates: Vec<PathBuf> = {
+        let mut list = Vec::new();
+        let updater_dir = data_dir.join("updater");
+        let copied = updater_dir.join(updater_bin_name());
+        if fs::create_dir_all(&updater_dir).is_ok() {
+            if let Some(ref src) = sibling_updater {
+                if files_identical(src, &copied) {
+                    list.push(copied);
+                } else {
+                    for attempt in 0..5 {
+                        if fs::copy(src, &copied).is_ok() {
+                            list.push(copied);
+                            break;
+                        }
                         if attempt < 4 {
                             std::thread::sleep(Duration::from_millis(200));
                         }
                     }
                 }
-            }
-            if let Some(e) = copy_err {
-                let _ = fs::remove_dir_all(&staging_dir);
-                let _ = tx.send(UpdateEvent::Error(format!(
-                    "Failed to prepare updater: {}",
-                    e
-                )));
-                return;
+            } else if copied.is_file() {
+                list.push(copied);
             }
         }
-    } else if !updater_path.is_file() {
+        // Fallback to sibling binary if <data_dir>/updater/ is blocked (e.g. AppLocker/WDAC).
+        if let Some(src) = sibling_updater {
+            list.push(src);
+        }
+        list
+    };
+
+    if updater_candidates.is_empty() {
         let _ = fs::remove_dir_all(&staging_dir);
         let _ = tx.send(UpdateEvent::Error(
             "Standalone updater binary not found alongside NeTracker.".into(),
@@ -895,47 +1039,66 @@ pub fn download_and_launch_updater(
         return;
     }
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&updater_path, fs::Permissions::from_mode(0o755));
-    }
-
     let _ = tx.send(UpdateEvent::Installing);
 
     let target = target_install_path(&current_exe);
-    let mut cmd = Command::new(&updater_path);
-    cmd.args([
-        "--silent",
-        "--pid",
-        &std::process::id().to_string(),
-        "--target",
-        &target.to_string_lossy(),
-        "--staged",
-        &staged_path.to_string_lossy(),
-        "--sha256",
-        &expected_hash,
-        "--staging-dir",
-        &staging_dir.to_string_lossy(),
-        "--token",
-        &exit_token,
-        "--version",
-        &info.version_with_sha(),
-    ]);
+    let mut launched = false;
+    let mut last_err = None;
 
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+    for updater_path in &updater_candidates {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(updater_path, fs::Permissions::from_mode(0o755));
+        }
+
+        let mut cmd = Command::new(updater_path);
+        cmd.args([
+            "--silent",
+            "--pid",
+            &std::process::id().to_string(),
+            "--target",
+            &target.to_string_lossy(),
+            "--staged",
+            &staged_path.to_string_lossy(),
+            "--sha256",
+            &expected_hash,
+            "--staging-dir",
+            &staging_dir.to_string_lossy(),
+            "--token-stdin",
+            "--version",
+            &info.version_with_sha(),
+        ])
+        .stdin(Stdio::piped());
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        match cmd.spawn() {
+            Ok(mut child) => {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = writeln!(stdin, "{}", exit_token);
+                    let _ = stdin.flush();
+                }
+                launched = true;
+                break;
+            }
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
     }
 
-    if let Err(e) = cmd.spawn() {
+    if !launched {
         let _ = fs::remove_dir_all(&staging_dir);
-        let _ = tx.send(UpdateEvent::Error(format!(
-            "Failed to launch updater: {}",
-            e
-        )));
+        let msg = last_err
+            .map(|e| format!("Failed to launch updater: {}", e))
+            .unwrap_or_else(|| "Failed to launch updater.".into());
+        let _ = tx.send(UpdateEvent::Error(msg));
     }
 }
 
@@ -979,6 +1142,16 @@ pub fn cleanup_old_binary() {
             let old_updater = dir.join(".NeTracker-Updater.exe.old");
             if old_updater.is_file() {
                 let _ = fs::remove_file(old_updater);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let target = target_install_path(&exe);
+            if let Some(parent) = target.parent() {
+                let old_bundle = parent.join(".NeTracker.app.old");
+                if old_bundle.is_dir() {
+                    let _ = fs::remove_dir_all(old_bundle);
+                }
             }
         }
     }
@@ -1088,6 +1261,7 @@ mod tests {
             decide_update(
                 (0, 4, 0),
                 false,
+                0,
                 Some("1111111"),
                 false,
                 floor,
@@ -1102,15 +1276,16 @@ mod tests {
             decide_update(
                 (0, 4, 0),
                 false,
+                0,
                 Some("1111111"),
                 false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
-                Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test"))
+                Some(((0, 4, 3), 1, Some("3333333".into()), "v0.4.3-test.1"))
             ),
             UpdateDecision::BothAvailable {
                 official: "v0.4.2",
-                prerelease: "v0.4.3-test"
+                prerelease: "v0.4.3-test.1"
             }
         );
 
@@ -1119,6 +1294,7 @@ mod tests {
             decide_update(
                 (0, 4, 0),
                 true,
+                1,
                 Some("1111111"),
                 true,
                 floor,
@@ -1133,15 +1309,16 @@ mod tests {
             decide_update(
                 (0, 4, 0),
                 true,
+                1,
                 Some("1111111"),
                 false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
-                Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test"))
+                Some(((0, 4, 3), 1, Some("3333333".into()), "v0.4.3-test.1"))
             ),
             UpdateDecision::BothAvailable {
                 official: "v0.4.2",
-                prerelease: "v0.4.3-test"
+                prerelease: "v0.4.3-test.1"
             }
         );
 
@@ -1150,95 +1327,101 @@ mod tests {
             decide_update(
                 (0, 4, 2),
                 false,
+                0,
                 Some("2222222"),
                 false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
-                Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test"))
+                Some(((0, 4, 3), 1, Some("3333333".into()), "v0.4.3-test.1"))
             ),
             UpdateDecision::PrereleaseAvailable {
-                prerelease: "v0.4.3-test",
+                prerelease: "v0.4.3-test.1",
                 same_version_commit: false,
                 official_rollback: None
             }
         );
 
-        // 6. Pre-release same version, DIFFERENT commit SHA, rollback ALLOWED
+        // 6. Pre-release same version & pre_num, DIFFERENT commit SHA, rollback ALLOWED
         assert_eq!(
             decide_update(
                 (0, 4, 3),
                 true,
+                1,
                 Some("1111111"),
                 false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
-                Some(((0, 4, 3), Some("2222222abcdef".into()), "v0.4.3-test"))
+                Some(((0, 4, 3), 1, Some("2222222abcdef".into()), "v0.4.3-test.1"))
             ),
             UpdateDecision::PrereleaseAvailable {
-                prerelease: "v0.4.3-test",
+                prerelease: "v0.4.3-test.1",
                 same_version_commit: true,
                 official_rollback: Some("v0.4.2")
             }
         );
 
-        // 7. Pre-release ahead, rollback silently HIDDEN by lock_rollback=true
+        // 7. SemVer 2.0 pre-release bump: v0.5.1-test.1 -> v0.5.1-test.2
         assert_eq!(
             decide_update(
                 (0, 5, 1),
                 true,
+                1,
+                Some("1111111"),
+                true,
+                (0, 5, 0),
+                Some(((0, 5, 0), "v0.5.0")),
+                Some(((0, 5, 1), 2, Some("2222222".into()), "v0.5.1-test.2"))
+            ),
+            UpdateDecision::PrereleaseAvailable {
+                prerelease: "v0.5.1-test.2",
+                same_version_commit: false,
+                official_rollback: None
+            }
+        );
+
+        // 8. Pre-release ahead, rollback silently HIDDEN by lock_rollback=true
+        assert_eq!(
+            decide_update(
+                (0, 5, 1),
+                true,
+                1,
                 Some("867f1b3"),
                 true,
                 floor,
                 Some(((0, 4, 4), "v0.4.4")),
-                Some(((0, 5, 1), Some("867f1b3abcdef".into()), "v0.5.1-test"))
+                Some(((0, 5, 1), 1, Some("867f1b3abcdef".into()), "v0.5.1-test.1"))
             ),
             UpdateDecision::OnPrereleaseAhead { official: None }
         );
 
-        // 8. Pre-release ahead, rollback silently HIDDEN by min_rollback_floor
+        // 9. Pre-release ahead, rollback silently HIDDEN by min_rollback_floor
         assert_eq!(
             decide_update(
                 (0, 5, 1),
                 true,
+                1,
                 Some("867f1b3"),
                 false,
                 (0, 5, 0),
                 Some(((0, 4, 4), "v0.4.4")),
-                Some(((0, 5, 1), Some("867f1b3abcdef".into()), "v0.5.1-test"))
+                Some(((0, 5, 1), 1, Some("867f1b3abcdef".into()), "v0.5.1-test.1"))
             ),
             UpdateDecision::OnPrereleaseAhead { official: None }
         );
 
-        // 9. Official same version with different remote SHA -> UpToDate
+        // 10. Official same version with different remote SHA -> UpToDate
         assert_eq!(
             decide_update(
                 (0, 4, 2),
                 false,
+                0,
                 Some("1111111"),
                 false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
-                Some(((0, 4, 2), Some("2222222".into()), "v0.4.2-test"))
+                Some(((0, 4, 2), 1, Some("2222222".into()), "v0.4.2-test.1"))
             ),
             UpdateDecision::UpToDate
-        );
-
-        // 10. Pre-release with higher pre-release available, rollback silently HIDDEN by floor
-        assert_eq!(
-            decide_update(
-                (0, 5, 1),
-                true,
-                Some("1111111"),
-                false,
-                (0, 5, 0),
-                Some(((0, 4, 4), "v0.4.4")),
-                Some(((0, 5, 2), Some("3333333".into()), "v0.5.2-test"))
-            ),
-            UpdateDecision::PrereleaseAvailable {
-                prerelease: "v0.5.2-test",
-                same_version_commit: false,
-                official_rollback: None
-            }
         );
 
         // 11. Official at latest with no newer pre-release
@@ -1246,6 +1429,7 @@ mod tests {
             decide_update(
                 (0, 4, 2),
                 false,
+                0,
                 Some("2222222"),
                 false,
                 floor,
@@ -1254,5 +1438,38 @@ mod tests {
             ),
             UpdateDecision::UpToDate
         );
+    }
+
+    #[test]
+    fn semver_order_key_prevents_official_lock_leak() {
+        assert_eq!(parse_prerelease_num("v0.5.1-test.2"), Some(2));
+        assert_eq!(parse_prerelease_num("v0.5.1-test"), Some(0));
+        assert_eq!(parse_prerelease_num("v0.5.1"), None);
+
+        let pre1 = semver_order_key((1, 1, 0), true, 1);
+        let pre2 = semver_order_key((1, 1, 0), true, 2);
+        let off = semver_order_key((1, 1, 0), false, 0);
+        assert!(pre1 < pre2);
+        assert!(pre2 < off);
+        assert!(!(off <= pre1));
+    }
+
+    #[test]
+    fn ed25519_verification_and_compiled_key() {
+        let compiled = decode_hex_32(env!("NETRACKER_UPDATER_PUBLIC_KEY"));
+        assert!(compiled.is_some());
+
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let pub_bytes: [u8; 32] = pair.public_key().as_ref().try_into().unwrap();
+        let msg = b"deadbeef  NeTracker-Windows-x64.zip\n";
+        let sig = pair.sign(msg);
+
+        assert!(verify_checksums_signature(msg, sig.as_ref(), &pub_bytes).is_ok());
+        assert!(verify_checksums_signature(b"tampered", sig.as_ref(), &pub_bytes).is_err());
+        let mut bad_sig = sig.as_ref().to_vec();
+        bad_sig[0] ^= 0xFF;
+        assert!(verify_checksums_signature(msg, &bad_sig, &pub_bytes).is_err());
     }
 }
