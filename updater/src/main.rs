@@ -9,7 +9,7 @@ use std::{
 };
 
 const API_RELEASES_URL: &str =
-    "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases?per_page=30";
+    "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases?per_page=100";
 const API_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases/latest";
 const ALLOWED_HOSTS: &[&str] = &[
@@ -19,6 +19,7 @@ const ALLOWED_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024;
+const MAX_API_JSON_BYTES: u64 = 4 * 1024 * 1024;
 const STREAM_BUF_SIZE: usize = 64 * 1024;
 
 fn max_asset_mb() -> u64 {
@@ -286,6 +287,35 @@ fn wait_for_exit(pid: u32) {
 }
 
 #[cfg(target_os = "windows")]
+fn rename_with_retry(from: &Path, to: &Path, timeout: Duration) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(_) if start.elapsed() < timeout => {
+                thread::sleep(Duration::from_millis(150));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn remove_file_with_retry(path: &Path, timeout: Duration) {
+    if !path.exists() {
+        return;
+    }
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        match fs::remove_file(path) {
+            Ok(()) => return,
+            Err(_) => thread::sleep(Duration::from_millis(150)),
+        }
+    }
+    let _ = fs::remove_file(path);
+}
+
+#[cfg(target_os = "windows")]
 fn replace_windows(target: &Path, staged: &Path, relaunch: bool) -> Result<(), String> {
     use zip::ZipArchive;
 
@@ -294,8 +324,8 @@ fn replace_windows(target: &Path, staged: &Path, relaunch: bool) -> Result<(), S
         .ok_or_else(|| "Invalid target directory.".to_string())?;
     let tmp_app = target_dir.join(".NeTracker.exe.new");
     let tmp_updater = target_dir.join(".NeTracker-Updater.exe.new");
-    let _ = fs::remove_file(&tmp_app);
-    let _ = fs::remove_file(&tmp_updater);
+    remove_file_with_retry(&tmp_app, Duration::from_secs(2));
+    remove_file_with_retry(&tmp_updater, Duration::from_secs(2));
 
     let is_zip = staged
         .extension()
@@ -327,17 +357,19 @@ fn replace_windows(target: &Path, staged: &Path, relaunch: bool) -> Result<(), S
                 let mut out =
                     File::create(&tmp_app).map_err(|e| format!("Failed to extract exe: {}", e))?;
                 io::copy(&mut entry, &mut out).map_err(|e| format!("Extract failed: {}", e))?;
+                drop(out);
                 found_app = true;
             } else if name == "netracker-updater.exe" {
                 if let Ok(mut out) = File::create(&tmp_updater) {
                     let _ = io::copy(&mut entry, &mut out);
+                    drop(out);
                 }
             }
         }
 
         if !found_app {
-            let _ = fs::remove_file(&tmp_app);
-            let _ = fs::remove_file(&tmp_updater);
+            remove_file_with_retry(&tmp_app, Duration::from_secs(2));
+            remove_file_with_retry(&tmp_updater, Duration::from_secs(2));
             return Err("Archive did not contain Netracker.exe.".into());
         }
     } else {
@@ -347,46 +379,36 @@ fn replace_windows(target: &Path, staged: &Path, relaunch: bool) -> Result<(), S
     let mut old_name = target.as_os_str().to_os_string();
     old_name.push(".old");
     let backup = PathBuf::from(old_name);
-    let _ = fs::remove_file(&backup);
+    remove_file_with_retry(&backup, Duration::from_secs(2));
 
-    let start = Instant::now();
-    let timeout = Duration::from_secs(15);
-    loop {
-        match fs::rename(target, &backup) {
-            Ok(()) => break,
-            Err(_) if start.elapsed() < timeout => {
-                thread::sleep(Duration::from_millis(150));
-            }
-            Err(e) => {
-                let _ = fs::remove_file(&tmp_app);
-                let _ = fs::remove_file(&tmp_updater);
-                return Err(format!("Failed to replace running executable: {}", e));
-            }
-        }
+    if let Err(e) = rename_with_retry(target, &backup, Duration::from_secs(15)) {
+        remove_file_with_retry(&tmp_app, Duration::from_secs(2));
+        remove_file_with_retry(&tmp_updater, Duration::from_secs(2));
+        return Err(format!("Failed to replace running executable: {}", e));
     }
 
-    if let Err(e) = fs::rename(&tmp_app, target) {
-        let _ = fs::rename(&backup, target);
-        let _ = fs::remove_file(&tmp_app);
-        let _ = fs::remove_file(&tmp_updater);
+    if let Err(e) = rename_with_retry(&tmp_app, target, Duration::from_secs(8)) {
+        let _ = rename_with_retry(&backup, target, Duration::from_secs(5));
+        remove_file_with_retry(&tmp_app, Duration::from_secs(2));
+        remove_file_with_retry(&tmp_updater, Duration::from_secs(2));
         return Err(format!("Failed to install new executable: {}", e));
     }
 
-    let _ = fs::remove_file(&backup);
+    remove_file_with_retry(&backup, Duration::from_secs(3));
 
     if tmp_updater.is_file() {
         let updater_dest = target_dir.join("NeTracker-Updater.exe");
         let updater_backup = target_dir.join(".NeTracker-Updater.exe.old");
-        let _ = fs::remove_file(&updater_backup);
+        remove_file_with_retry(&updater_backup, Duration::from_secs(2));
 
-        if fs::rename(&tmp_updater, &updater_dest).is_err() {
-            if fs::rename(&updater_dest, &updater_backup).is_ok() {
-                if fs::rename(&tmp_updater, &updater_dest).is_err() {
-                    let _ = fs::rename(&updater_backup, &updater_dest);
-                    let _ = fs::remove_file(&tmp_updater);
+        if rename_with_retry(&tmp_updater, &updater_dest, Duration::from_secs(3)).is_err() {
+            if rename_with_retry(&updater_dest, &updater_backup, Duration::from_secs(3)).is_ok() {
+                if rename_with_retry(&tmp_updater, &updater_dest, Duration::from_secs(5)).is_err() {
+                    let _ = rename_with_retry(&updater_backup, &updater_dest, Duration::from_secs(3));
+                    remove_file_with_retry(&tmp_updater, Duration::from_secs(2));
                 }
             } else {
-                let _ = fs::remove_file(&tmp_updater);
+                remove_file_with_retry(&tmp_updater, Duration::from_secs(2));
             }
         }
     }
@@ -1104,7 +1126,7 @@ fn run_interactive() -> Result<(), String> {
             let new_etag = resp.header("ETag").map(|s| s.to_string());
             let mut body = String::new();
             resp.into_reader()
-                .take(MAX_CHECKSUMS_BYTES)
+                .take(MAX_API_JSON_BYTES)
                 .read_to_string(&mut body)
                 .map_err(|e| format!("Failed to read release response: {}", e))?;
             let cache_obj = serde_json::json!({
@@ -1125,7 +1147,7 @@ fn run_interactive() -> Result<(), String> {
         Err(e) => return Err(format!("Failed to reach GitHub: {}", e)),
     };
 
-    let list: Vec<serde_json::Value> =
+    let mut list: Vec<serde_json::Value> =
         serde_json::from_str(&raw_body).map_err(|e| format!("Invalid release JSON: {}", e))?;
 
     let mut latest_official: Option<((u64, u64, u64), ReleaseChoice)> = None;
@@ -1159,7 +1181,7 @@ fn run_interactive() -> Result<(), String> {
         }
     }
 
-    // Fallback: if 30 releases were all pre-releases, query /releases/latest directly.
+    // Fallback: if 100 releases were all pre-releases, query /releases/latest directly.
     if latest_official.is_none() && validate_https_url(API_LATEST_RELEASE_URL).is_ok() {
         if let Ok(resp) = agent
             .get(API_LATEST_RELEASE_URL)
@@ -1170,7 +1192,7 @@ fn run_interactive() -> Result<(), String> {
             let mut body = String::new();
             if resp
                 .into_reader()
-                .take(MAX_CHECKSUMS_BYTES)
+                .take(MAX_API_JSON_BYTES)
                 .read_to_string(&mut body)
                 .is_ok()
             {
@@ -1179,6 +1201,7 @@ fn run_interactive() -> Result<(), String> {
                         if let Some(choice) = extract_release_choice(&item) {
                             if let Some(ver) = parse_semver(&choice.tag) {
                                 latest_official = Some((ver, choice));
+                                list.push(item);
                             }
                         }
                     }

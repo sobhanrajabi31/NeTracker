@@ -10,7 +10,6 @@ on:
       - 'feat/**'
       - 'fix/**'
       - 'hotfix/**'
-      - 'stage/**'
 
   pull_request:
 
@@ -116,12 +115,12 @@ jobs:
           - name: Windows x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: Netracker-Windows-x64
+            artifact: NeTracker-Windows-x64
 
           - name: Linux x64
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            artifact: Netracker-Linux-x64
+            artifact: NeTracker-Linux-x64
 
     steps:
 
@@ -206,14 +205,14 @@ jobs:
 
           Compress-Archive `
             -Path "package/*" `
-            -DestinationPath "dist/Netracker-Windows-x64.zip" `
+            -DestinationPath "dist/NeTracker-Windows-x64.zip" `
             -Force
 
           $hash = Get-FileHash `
-            "dist/Netracker-Windows-x64.zip" `
+            "dist/NeTracker-Windows-x64.zip" `
             -Algorithm SHA256
 
-          "$($hash.Hash)  Netracker-Windows-x64.zip" |
+          "$($hash.Hash)  NeTracker-Windows-x64.zip" |
             Set-Content "dist/SHA256.txt"
 
       - name: Package Linux
@@ -237,13 +236,13 @@ jobs:
           cp icons/icon.png package/
 
           tar -czf \
-            dist/Netracker-Linux-x64.tar.gz \
+            dist/NeTracker-Linux-x64.tar.gz \
             -C package .
 
           cd dist
 
           sha256sum \
-            Netracker-Linux-x64.tar.gz \
+            NeTracker-Linux-x64.tar.gz \
             > SHA256.txt
 
       - name: Upload build
@@ -273,12 +272,12 @@ jobs:
           - name: macOS Apple Silicon
             runner: macos-latest
             target: aarch64-apple-darwin
-            artifact: Netracker-macOS-ARM64
+            artifact: NeTracker-macOS-ARM64
 
           - name: macOS Intel
             runner: macos-latest
             target: x86_64-apple-darwin
-            artifact: Netracker-macOS-Intel
+            artifact: NeTracker-macOS-Intel
 
     steps:
       - name: Checkout
@@ -410,22 +409,22 @@ jobs:
         run: |
           git archive \
             --format=zip \
-            --prefix="Netracker-${{ needs.version.outputs.version }}/" \
-            --output=Netracker-Source.zip \
+            --prefix="NeTracker-${{ needs.version.outputs.version }}/" \
+            --output=NeTracker-Source.zip \
             HEAD
 
       - name: Upload source
         uses: actions/upload-artifact@v6
         with:
-          name: Netracker-Source
-          path: Netracker-Source.zip
+          name: NeTracker-Source
+          path: NeTracker-Source.zip
           retention-days: 7
 
   release:
     name: Tag & GitHub Release
     needs: [version, build, source]
     runs-on: ubuntu-latest
-    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/fix/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/stage/'))) || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/fix/') || startsWith(github.ref, 'refs/heads/hotfix/'))) || github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout
@@ -436,20 +435,20 @@ jobs:
       - name: Download Windows artifact
         uses: actions/download-artifact@v7
         with:
-          name: Netracker-Windows-x64
-          path: artifacts/Netracker-Windows-x64
+          name: NeTracker-Windows-x64
+          path: artifacts/NeTracker-Windows-x64
 
       - name: Download Linux artifact
         uses: actions/download-artifact@v7
         with:
-          name: Netracker-Linux-x64
-          path: artifacts/Netracker-Linux-x64
+          name: NeTracker-Linux-x64
+          path: artifacts/NeTracker-Linux-x64
 
       - name: Download Source artifact
         uses: actions/download-artifact@v7
         with:
-          name: Netracker-Source
-          path: artifacts/Netracker-Source
+          name: NeTracker-Source
+          path: artifacts/NeTracker-Source
 
       - name: Prepare release assets and notes
         shell: bash
@@ -463,9 +462,9 @@ jobs:
           set -euo pipefail
 
           mkdir -p release-assets
-          cp artifacts/Netracker-Windows-x64/Netracker-Windows-x64.zip release-assets/
-          cp artifacts/Netracker-Linux-x64/Netracker-Linux-x64.tar.gz release-assets/
-          cp artifacts/Netracker-Source/Netracker-Source.zip release-assets/
+          cp artifacts/NeTracker-Windows-x64/NeTracker-Windows-x64.zip release-assets/
+          cp artifacts/NeTracker-Linux-x64/NeTracker-Linux-x64.tar.gz release-assets/
+          cp artifacts/NeTracker-Source/NeTracker-Source.zip release-assets/
 
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
 
@@ -493,74 +492,6 @@ jobs:
             echo ""
             echo "$NOTES"
           } > release_notes.md
-
-      - name: Delete pre-releases in range before official release
-        if: needs.version.outputs.prerelease == 'false'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json, os, re, subprocess, sys
-
-          def parse_ver(tag):
-              m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)', tag.strip())
-              return tuple(int(x) for x in m.groups()) if m else None
-
-          target_ver = parse_ver(os.environ['VERSION'])
-          if target_ver is None:
-              print(f"Invalid target version: {os.environ['VERSION']}", file=sys.stderr)
-              sys.exit(1)
-
-          raw = subprocess.check_output(
-              ['gh', 'release', 'list', '--limit', '100', '--json', 'tagName,isPrerelease,isDraft'],
-              text=True
-          )
-          releases = json.loads(raw)
-
-          officials = [
-              parse_ver(r['tagName'])
-              for r in releases
-              if not r['isPrerelease'] and not r['isDraft'] and parse_ver(r['tagName']) is not None
-          ]
-          older_officials = [v for v in officials if v < target_ver]
-          prev_official = max(older_officials) if older_officials else None
-          print(f"Cleanup range for official v{os.environ['VERSION']}: ({prev_official}, {target_ver}]")
-
-          def in_range(v):
-              return v is not None and v <= target_ver and (prev_official is None or v > prev_official)
-
-          deleted = False
-          for r in releases:
-              if not r['isPrerelease']:
-                  continue
-              tag = r['tagName']
-              v = parse_ver(tag)
-              if in_range(v):
-                  print(f"Deleting pre-release and tag {tag}...")
-                  subprocess.run(['gh', 'release', 'delete', tag, '--cleanup-tag', '--yes'], check=True)
-                  deleted = True
-
-          tags_raw = subprocess.check_output(
-              ['git', 'ls-remote', '--tags', 'origin', 'refs/tags/v*-*'],
-              text=True
-          )
-          for line in tags_raw.splitlines():
-              parts = line.split('\t')
-              if len(parts) != 2 or parts[1].endswith('^{}'):
-                  continue
-              tag = parts[1].removeprefix('refs/tags/')
-              v = parse_ver(tag)
-              if in_range(v):
-                  print(f"Deleting leftover pre-release tag {tag}...")
-                  subprocess.run(['git', 'push', 'origin', '--delete', tag], check=False)
-                  deleted = True
-
-          if not deleted:
-              print("No pre-releases found in range.")
-          PY
 
       - name: Publish Tag & GitHub Release
         shell: bash
@@ -613,6 +544,80 @@ jobs:
               $FLAGS
           fi
 
+      - name: Delete pre-releases in range after official release
+        if: success() && needs.version.outputs.prerelease == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          def parse_ver(tag):
+              m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)', tag.strip())
+              return tuple(int(x) for x in m.groups()) if m else None
+
+          target_ver = parse_ver(os.environ['VERSION'])
+          target_tag = os.environ['TAG']
+          if target_ver is None:
+              print(f"Invalid target version: {os.environ['VERSION']}", file=sys.stderr)
+              sys.exit(1)
+
+          raw = subprocess.check_output(
+              ['gh', 'release', 'list', '--limit', '100', '--json', 'tagName,isPrerelease,isDraft'],
+              text=True
+          )
+          releases = json.loads(raw)
+
+          officials = [
+              parse_ver(r['tagName'])
+              for r in releases
+              if not r['isPrerelease'] and not r['isDraft'] and parse_ver(r['tagName']) is not None
+          ]
+          older_officials = [v for v in officials if v < target_ver]
+          prev_official = max(older_officials) if older_officials else None
+          print(f"Cleanup range for official v{os.environ['VERSION']}: ({prev_official}, {target_ver}]")
+
+          def in_range(v):
+              return v is not None and v <= target_ver and (prev_official is None or v > prev_official)
+
+          deleted = False
+          for r in releases:
+              if not r['isPrerelease']:
+                  continue
+              tag = r['tagName']
+              if tag == target_tag:
+                  continue
+              v = parse_ver(tag)
+              if in_range(v):
+                  print(f"Deleting pre-release and tag {tag}...")
+                  subprocess.run(['gh', 'release', 'delete', tag, '--cleanup-tag', '--yes'], check=True)
+                  deleted = True
+
+          tags_raw = subprocess.check_output(
+              ['git', 'ls-remote', '--tags', 'origin', 'refs/tags/v*-*'],
+              text=True
+          )
+          for line in tags_raw.splitlines():
+              parts = line.split('\t')
+              if len(parts) != 2 or parts[1].endswith('^{}'):
+                  continue
+              tag = parts[1].removeprefix('refs/tags/')
+              if tag == target_tag:
+                  continue
+              v = parse_ver(tag)
+              if in_range(v):
+                  print(f"Deleting leftover pre-release tag {tag}...")
+                  subprocess.run(['git', 'push', 'origin', '--delete', tag], check=False)
+                  deleted = True
+
+          if not deleted:
+              print("No pre-releases found in range.")
+          PY
+
       - name: Sync README latest official release version
         if: success() && needs.version.outputs.prerelease == 'false'
         shell: bash
@@ -652,14 +657,14 @@ jobs:
       - name: Download macOS ARM64 artifact
         uses: actions/download-artifact@v7
         with:
-          name: Netracker-macOS-ARM64
-          path: macos-artifacts/Netracker-macOS-ARM64
+          name: NeTracker-macOS-ARM64
+          path: macos-artifacts/NeTracker-macOS-ARM64
 
       - name: Download macOS Intel artifact
         uses: actions/download-artifact@v7
         with:
-          name: Netracker-macOS-Intel
-          path: macos-artifacts/Netracker-macOS-Intel
+          name: NeTracker-macOS-Intel
+          path: macos-artifacts/NeTracker-macOS-Intel
 
       - name: Attach macOS assets and update SHA256SUMS.txt
         shell: bash
@@ -677,24 +682,24 @@ jobs:
             [ -f "$f" ] || continue
             name="$(basename "$f")"
             case "$name" in
-              SHA256SUMS.txt|Netracker-macOS-ARM64.zip|Netracker-macOS-Intel.zip) continue ;;
+              SHA256SUMS.txt|NeTracker-macOS-ARM64.zip|NeTracker-macOS-Intel.zip) continue ;;
               *) cp "$f" checksum-dir/ ;;
             esac
           done
 
-          cp macos-artifacts/Netracker-macOS-ARM64/Netracker-macOS-ARM64.zip checksum-dir/
-          cp macos-artifacts/Netracker-macOS-Intel/Netracker-macOS-Intel.zip checksum-dir/
+          cp macos-artifacts/NeTracker-macOS-ARM64/NeTracker-macOS-ARM64.zip checksum-dir/
+          cp macos-artifacts/NeTracker-macOS-Intel/NeTracker-macOS-Intel.zip checksum-dir/
 
           (cd checksum-dir && sha256sum * > SHA256SUMS.txt)
 
-          gh release delete-asset "$TAG" Netracker-macOS-ARM64.zip --yes 2>/dev/null || true
-          gh release delete-asset "$TAG" Netracker-macOS-Intel.zip --yes 2>/dev/null || true
+          gh release delete-asset "$TAG" NeTracker-macOS-ARM64.zip --yes 2>/dev/null || true
+          gh release delete-asset "$TAG" NeTracker-macOS-Intel.zip --yes 2>/dev/null || true
           gh release delete-asset "$TAG" SHA256SUMS.txt --yes 2>/dev/null || true
           sleep 2
 
           gh release upload "$TAG" \
-            checksum-dir/Netracker-macOS-ARM64.zip \
-            checksum-dir/Netracker-macOS-Intel.zip \
+            checksum-dir/NeTracker-macOS-ARM64.zip \
+            checksum-dir/NeTracker-macOS-Intel.zip \
             checksum-dir/SHA256SUMS.txt \
             --clobber
 

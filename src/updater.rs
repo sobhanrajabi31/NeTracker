@@ -10,7 +10,7 @@ use std::{
 };
 
 const API_RELEASES_URL: &str =
-    "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases?per_page=30";
+    "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases?per_page=100";
 const API_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases/latest";
 const ALLOWED_HOSTS: &[&str] = &[
@@ -20,6 +20,7 @@ const ALLOWED_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024; // 1 MB
+const MAX_API_JSON_BYTES: u64 = 4 * 1024 * 1024; // 4 MB
 const STARTUP_CACHE_TTL_SECS: u64 = 1800; // 30 minutes
 const STREAM_BUF_SIZE: usize = 64 * 1024; // 64 KB
 
@@ -460,7 +461,7 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
                 let mut body = String::new();
                 if let Err(e) = resp
                     .into_reader()
-                    .take(MAX_CHECKSUMS_BYTES)
+                    .take(MAX_API_JSON_BYTES)
                     .read_to_string(&mut body)
                 {
                     let _ = tx.send(UpdateEvent::Error(format!(
@@ -497,7 +498,7 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
         }
     };
 
-    let list: Vec<serde_json::Value> = match serde_json::from_str(&raw_body) {
+    let mut list: Vec<serde_json::Value> = match serde_json::from_str(&raw_body) {
         Ok(v) => v,
         Err(e) => {
             let _ = tx.send(UpdateEvent::Error(format!("Invalid release data: {}", e)));
@@ -540,7 +541,7 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
         }
     }
 
-    // Fallback: if 30 releases were all pre-releases, query /releases/latest directly.
+    // Fallback: if 100 releases were all pre-releases, query /releases/latest directly.
     if latest_official.is_none() && validate_https_url(API_LATEST_RELEASE_URL).is_ok() {
         if let Ok(resp) = agent
             .get(API_LATEST_RELEASE_URL)
@@ -551,7 +552,7 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
             let mut body = String::new();
             if resp
                 .into_reader()
-                .take(MAX_CHECKSUMS_BYTES)
+                .take(MAX_API_JSON_BYTES)
                 .read_to_string(&mut body)
                 .is_ok()
             {
@@ -561,6 +562,7 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
                             if let Some(ver) = parse_semver(tag) {
                                 if let Some(info) = extract_release_info(&item, false) {
                                     latest_official = Some((ver, info));
+                                    list.push(item);
                                 }
                             }
                         }
