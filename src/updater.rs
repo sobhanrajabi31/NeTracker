@@ -849,6 +849,12 @@ pub fn cleanup_old_binary() {
         if old_path.is_file() {
             let _ = fs::remove_file(old_path);
         }
+        if let Some(dir) = exe.parent() {
+            let old_updater = dir.join(".NeTracker-Updater.exe.old");
+            if old_updater.is_file() {
+                let _ = fs::remove_file(old_updater);
+            }
+        }
     }
 
     if let Ok(dir) = storage::directory() {

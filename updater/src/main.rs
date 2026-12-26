@@ -266,8 +266,18 @@ fn replace_windows(target: &Path, staged: &Path, relaunch: bool) -> Result<(), S
 
     if tmp_updater.is_file() {
         let updater_dest = target_dir.join("NeTracker-Updater.exe");
-        if fs::rename(&tmp_updater, updater_dest).is_err() {
-            let _ = fs::remove_file(&tmp_updater);
+        let updater_backup = target_dir.join(".NeTracker-Updater.exe.old");
+        let _ = fs::remove_file(&updater_backup);
+
+        if fs::rename(&tmp_updater, &updater_dest).is_err() {
+            if fs::rename(&updater_dest, &updater_backup).is_ok() {
+                if fs::rename(&tmp_updater, &updater_dest).is_err() {
+                    let _ = fs::rename(&updater_backup, &updater_dest);
+                    let _ = fs::remove_file(&tmp_updater);
+                }
+            } else {
+                let _ = fs::remove_file(&tmp_updater);
+            }
         }
     }
 
@@ -1330,6 +1340,16 @@ fn run_silent(args: SilentArgs) {
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let old_updater = dir.join(".NeTracker-Updater.exe.old");
+            if old_updater.is_file() {
+                let _ = fs::remove_file(old_updater);
+            }
+        }
+    }
+
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.iter().any(|a| a == "--silent") {
         if let Some(args) = parse_silent_args(&raw) {
