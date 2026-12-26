@@ -34,6 +34,10 @@ pub struct Config {
     pub focus_shared_apps: Vec<String>,
     #[serde(default = "default_true")]
     pub prefer_x11: bool,
+    #[serde(default)]
+    pub include_prereleases: bool,
+    #[serde(default)]
+    pub dismissed_update_id: String,
 }
 
 impl Default for Config {
@@ -56,6 +60,8 @@ impl Default for Config {
             active_focus_profile: "default".into(),
             focus_shared_apps: Vec::new(),
             prefer_x11: true,
+            include_prereleases: false,
+            dismissed_update_id: String::new(),
         }
     }
 }

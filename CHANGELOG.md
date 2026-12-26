@@ -2,6 +2,10 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2026-12-26
+
+- **Smart multi-channel updater (`src/updater.rs`, `updater/src/main.rs`, `src/main.rs`, `src/config.rs`, `ui/app.slint`):** Detect same-version pre-release commit changes via `+sha` build metadata (`NeTracker --version`, `version.txt`, GitHub `target_commitish` + body fallback), offer direct dual-choice (`Install Official` vs `Jump to Test`) when both channels are ahead, persist `dismissed_update_id` in `config.json`, gate official-user startup pre-release popups behind a new `Pre-release update notifications` Settings toggle (`include_prereleases`), raise release fetch window to `per_page=30`, and add full decision-matrix unit tests.
+
 ## [0.4.2] - 2026-12-23
 
 - **Windows ghost tray icon fix (`Cargo.toml`, `src/tray.rs`, `src/main.rs`):** Upgrade `tray-icon` `0.19 -> 0.29` (`default-features = false`) so `Shell_NotifyIconW(NIM_DELETE)` sets a valid `NOTIFYICONDATAW.cbSize` on exit instead of failing silently, remove redundant `set_visible(false)` before drop, poll built-in `MenuEvent`/`TrayIconEvent` receivers directly, and route `on_close_requested` (Alt+F4 / taskbar close) through `quit_app()`.

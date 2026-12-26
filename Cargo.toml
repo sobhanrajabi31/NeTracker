@@ -3,7 +3,7 @@ members = [".", "updater"]
 
 [package]
 name = "netracker"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 description = "A lightweight desktop network usage monitor"
 license = "MIT"

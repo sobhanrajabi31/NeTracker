@@ -10,7 +10,7 @@ use std::{
 };
 
 const API_RELEASES_URL: &str =
-    "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases?per_page=15";
+    "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases?per_page=30";
 const ALLOWED_HOSTS: &[&str] = &[
     "api.github.com",
     "github.com",
@@ -26,10 +26,34 @@ const STREAM_BUF_SIZE: usize = 64 * 1024; // 64 KB
 pub struct ReleaseInfo {
     pub version: String,
     pub tag: String,
+    pub commit_sha: Option<String>,
     pub is_prerelease: bool,
     pub asset_name: String,
     pub asset_url: String,
     pub checksums_url: String,
+}
+
+impl ReleaseInfo {
+    pub fn short_sha(&self) -> Option<&str> {
+        self.commit_sha
+            .as_deref()
+            .filter(|s| is_valid_hex_sha(s))
+            .map(|s| &s[..s.len().min(7)])
+    }
+
+    pub fn identity_key(&self) -> String {
+        match self.short_sha() {
+            Some(sha) => format!("{}+{}", self.tag, sha),
+            None => self.tag.clone(),
+        }
+    }
+
+    pub fn version_with_sha(&self) -> String {
+        match self.short_sha() {
+            Some(sha) => format!("{}+{}", self.version, sha),
+            None => self.version.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -37,8 +61,18 @@ pub enum UpdateEvent {
     Checking,
     UpToDate,
     OfficialAvailable(ReleaseInfo),
-    PrereleaseAvailable(ReleaseInfo),
-    OnPrereleaseAhead { official: Option<ReleaseInfo> },
+    BothAvailable {
+        official: ReleaseInfo,
+        prerelease: ReleaseInfo,
+    },
+    PrereleaseAvailable {
+        prerelease: ReleaseInfo,
+        same_version_commit: bool,
+        official_rollback: Option<ReleaseInfo>,
+    },
+    OnPrereleaseAhead {
+        official: Option<ReleaseInfo>,
+    },
     DownloadProgress(f32),
     Installing,
     Error(String),
@@ -48,7 +82,15 @@ pub fn is_current_prerelease() -> bool {
     env!("NETRACKER_IS_PRERELEASE") == "true"
 }
 
-pub fn current_stored_version() -> String {
+pub fn current_git_sha() -> &'static str {
+    env!("NETRACKER_GIT_SHA")
+}
+
+pub fn is_valid_hex_sha(s: &str) -> bool {
+    s.len() >= 7 && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn current_base_version() -> String {
     if is_current_prerelease() {
         format!("{}-test", env!("CARGO_PKG_VERSION"))
     } else {
@@ -56,8 +98,18 @@ pub fn current_stored_version() -> String {
     }
 }
 
+pub fn current_stored_version() -> String {
+    let base = current_base_version();
+    let sha = current_git_sha();
+    if is_valid_hex_sha(sha) {
+        format!("{}+{}", base, sha.to_ascii_lowercase())
+    } else {
+        base
+    }
+}
+
 pub fn current_display_version() -> String {
-    format!("v{}", current_stored_version())
+    format!("v{}", current_base_version())
 }
 
 fn asset_candidates() -> &'static [&'static str] {
@@ -131,6 +183,114 @@ fn build_agent() -> ureq::Agent {
         .build()
 }
 
+fn sha_differs(local_sha: Option<&str>, remote_sha: Option<&str>) -> bool {
+    let (Some(l), Some(r)) = (local_sha, remote_sha) else {
+        return false;
+    };
+    if !is_valid_hex_sha(l) || !is_valid_hex_sha(r) {
+        return false;
+    }
+    let n = l.len().min(r.len());
+    !l[..n].eq_ignore_ascii_case(&r[..n])
+}
+
+fn extract_release_commit_sha(item: &serde_json::Value) -> Option<String> {
+    if let Some(target) = item.get("target_commitish").and_then(|v| v.as_str()) {
+        let trimmed = target.trim();
+        if is_valid_hex_sha(trimmed) {
+            return Some(trimmed.to_ascii_lowercase());
+        }
+    }
+    if let Some(body) = item.get("body").and_then(|v| v.as_str()) {
+        if let Some(idx) = body.find("Commit: `") {
+            let rest = &body[idx + "Commit: `".len()..];
+            if let Some(end) = rest.find('`') {
+                let candidate = rest[..end].trim();
+                if is_valid_hex_sha(candidate) {
+                    return Some(candidate.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    None
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum UpdateDecision<T> {
+    OfficialOnly(T),
+    BothAvailable {
+        official: T,
+        prerelease: T,
+    },
+    PrereleaseAvailable {
+        prerelease: T,
+        same_version_commit: bool,
+        official_rollback: Option<T>,
+    },
+    OnPrereleaseAhead {
+        official: Option<T>,
+    },
+    UpToDate,
+}
+
+fn decide_update<T: Clone>(
+    local_ver: (u64, u64, u64),
+    local_is_pre: bool,
+    local_sha: Option<&str>,
+    latest_official: Option<((u64, u64, u64), T)>,
+    latest_pre: Option<((u64, u64, u64), Option<String>, T)>,
+) -> UpdateDecision<T> {
+    // 1. Official release takes priority: newer version, or same version promoted from -test.
+    if let Some((off_ver, off_info)) = &latest_official {
+        if *off_ver > local_ver || (*off_ver == local_ver && local_is_pre) {
+            if let Some((pre_ver, _, pre_info)) = &latest_pre {
+                if *pre_ver > *off_ver {
+                    return UpdateDecision::BothAvailable {
+                        official: off_info.clone(),
+                        prerelease: pre_info.clone(),
+                    };
+                }
+            }
+            return UpdateDecision::OfficialOnly(off_info.clone());
+        }
+    }
+
+    // 2. Otherwise check pre-release channel (newer version, or same-version new commit on -test only).
+    let official_rollback = if local_is_pre {
+        latest_official
+            .filter(|(ov, _)| *ov < local_ver)
+            .map(|(_, o)| o)
+    } else {
+        None
+    };
+
+    if let Some((pre_ver, pre_sha, pre_info)) = latest_pre {
+        if pre_ver > local_ver {
+            return UpdateDecision::PrereleaseAvailable {
+                prerelease: pre_info,
+                same_version_commit: false,
+                official_rollback,
+            };
+        }
+        if local_is_pre && pre_ver == local_ver && sha_differs(local_sha, pre_sha.as_deref()) {
+            return UpdateDecision::PrereleaseAvailable {
+                prerelease: pre_info,
+                same_version_commit: true,
+                official_rollback,
+            };
+        }
+    }
+
+    // 3. Running a pre-release ahead of latest official: up to date, optional rollback.
+    if local_is_pre {
+        return UpdateDecision::OnPrereleaseAhead {
+            official: official_rollback,
+        };
+    }
+
+    UpdateDecision::UpToDate
+}
+
 fn extract_release_info(item: &serde_json::Value, is_prerelease: bool) -> Option<ReleaseInfo> {
     let tag = item.get("tag_name").and_then(|v| v.as_str())?;
     if tag.is_empty() {
@@ -167,9 +327,11 @@ fn extract_release_info(item: &serde_json::Value, is_prerelease: bool) -> Option
     }
 
     let version = tag.trim_start_matches(['v', 'V']).to_string();
+    let commit_sha = extract_release_commit_sha(item);
     Some(ReleaseInfo {
         version,
         tag: tag.to_string(),
+        commit_sha,
         is_prerelease,
         asset_name: asset_name.to_string(),
         asset_url,
@@ -220,8 +382,8 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
         }
     };
 
-    let mut latest_official: Option<( (u64, u64, u64), ReleaseInfo )> = None;
-    let mut latest_pre: Option<( (u64, u64, u64), ReleaseInfo )> = None;
+    let mut latest_official: Option<((u64, u64, u64), ReleaseInfo)> = None;
+    let mut latest_pre: Option<((u64, u64, u64), Option<String>, ReleaseInfo)> = None;
 
     for item in &list {
         if item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -242,8 +404,9 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
         };
 
         if is_pre {
-            if latest_pre.as_ref().map(|(v, _)| ver > *v).unwrap_or(true) {
-                latest_pre = Some((ver, info));
+            if latest_pre.as_ref().map(|(v, _, _)| ver > *v).unwrap_or(true) {
+                let sha = info.commit_sha.clone();
+                latest_pre = Some((ver, sha, info));
             }
         } else if latest_official
             .as_ref()
@@ -259,35 +422,33 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
         return;
     };
     let local_is_pre = is_current_prerelease();
+    let local_sha = Some(current_git_sha()).filter(|s| is_valid_hex_sha(s));
 
-    // 1. Official release always takes priority: newer version, or same version promoted from -test.
-    if let Some((off_ver, off_info)) = &latest_official {
-        if *off_ver > local_ver || (*off_ver == local_ver && local_is_pre) {
-            let _ = tx.send(UpdateEvent::OfficialAvailable(off_info.clone()));
-            return;
+    let event = match decide_update(local_ver, local_is_pre, local_sha, latest_official, latest_pre)
+    {
+        UpdateDecision::OfficialOnly(info) => UpdateEvent::OfficialAvailable(info),
+        UpdateDecision::BothAvailable {
+            official,
+            prerelease,
+        } => UpdateEvent::BothAvailable {
+            official,
+            prerelease,
+        },
+        UpdateDecision::PrereleaseAvailable {
+            prerelease,
+            same_version_commit,
+            official_rollback,
+        } => UpdateEvent::PrereleaseAvailable {
+            prerelease,
+            same_version_commit,
+            official_rollback,
+        },
+        UpdateDecision::OnPrereleaseAhead { official } => {
+            UpdateEvent::OnPrereleaseAhead { official }
         }
-    }
-
-    // 2. If a strictly newer pre-release exists, offer it as an opt-in test update.
-    if let Some((pre_ver, pre_info)) = &latest_pre {
-        if *pre_ver > local_ver {
-            let _ = tx.send(UpdateEvent::PrereleaseAvailable(pre_info.clone()));
-            return;
-        }
-    }
-
-    // 3. Running a pre-release ahead of the latest official release: up to date, optional rollback.
-    if local_is_pre {
-        let official_rollback = latest_official
-            .filter(|(off_ver, _)| *off_ver < local_ver)
-            .map(|(_, info)| info);
-        let _ = tx.send(UpdateEvent::OnPrereleaseAhead {
-            official: official_rollback,
-        });
-        return;
-    }
-
-    let _ = tx.send(UpdateEvent::UpToDate);
+        UpdateDecision::UpToDate => UpdateEvent::UpToDate,
+    };
+    let _ = tx.send(event);
 }
 
 fn parse_expected_sha256(checksums: &str, filename: &str) -> Option<String> {
@@ -577,7 +738,7 @@ pub fn download_and_launch_updater(
         "--token",
         &exit_token,
         "--version",
-        &info.version,
+        &info.version_with_sha(),
     ]);
 
     #[cfg(target_os = "windows")]
@@ -681,5 +842,201 @@ mod tests {
         assert_eq!(parse_semver("v0.3.10-test"), Some((0, 3, 10)));
         assert_eq!(parse_semver("0.3.9"), Some((0, 3, 9)));
         assert_eq!(parse_semver("V1.2.3+meta"), Some((1, 2, 3)));
+    }
+
+    #[test]
+    fn sha_differs_handles_prefix_and_invalid() {
+        assert!(!sha_differs(
+            Some("867f1b3"),
+            Some("867f1b3c7d28793ece5643728947025b1286eee5")
+        ));
+        assert!(sha_differs(
+            Some("867f1b3"),
+            Some("def5678c7d28793ece5643728947025b1286eee5")
+        ));
+        assert!(!sha_differs(Some("unknown"), Some("867f1b3")));
+        assert!(!sha_differs(None, Some("867f1b3")));
+    }
+
+    #[test]
+    fn extract_commit_sha_prefers_target_then_body() {
+        let v1 = serde_json::json!({
+            "target_commitish": "867f1b3c7d28793ece5643728947025b1286eee5",
+            "body": "Commit: `1111111`"
+        });
+        assert_eq!(
+            extract_release_commit_sha(&v1).as_deref(),
+            Some("867f1b3c7d28793ece5643728947025b1286eee5")
+        );
+
+        let v2 = serde_json::json!({
+            "target_commitish": "main",
+            "body": "> **Test Pre-Release** · Branch: `feat/x` · Commit: `ABCDEF1`"
+        });
+        assert_eq!(extract_release_commit_sha(&v2).as_deref(), Some("abcdef1"));
+
+        let v3 = serde_json::json!({ "target_commitish": "main", "body": "no sha" });
+        assert_eq!(extract_release_commit_sha(&v3), None);
+    }
+
+    #[test]
+    fn decision_matrix_official_and_prerelease() {
+        // 1. Official behind official only
+        assert_eq!(
+            decide_update(
+                (0, 4, 0),
+                false,
+                Some("1111111"),
+                Some(((0, 4, 1), "v0.4.1")),
+                None
+            ),
+            UpdateDecision::OfficialOnly("v0.4.1")
+        );
+
+        // 2. Official behind BOTH official and newer pre-release
+        assert_eq!(
+            decide_update(
+                (0, 4, 0),
+                false,
+                Some("1111111"),
+                Some(((0, 4, 2), "v0.4.2")),
+                Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test"))
+            ),
+            UpdateDecision::BothAvailable {
+                official: "v0.4.2",
+                prerelease: "v0.4.3-test"
+            }
+        );
+
+        // 3. Pre-release promoted to same-version official (no newer pre-release)
+        assert_eq!(
+            decide_update(
+                (0, 4, 0),
+                true,
+                Some("1111111"),
+                Some(((0, 4, 0), "v0.4.0")),
+                None
+            ),
+            UpdateDecision::OfficialOnly("v0.4.0")
+        );
+
+        // 4. Pre-release 2 versions behind with BOTH newer official and newer pre-release
+        assert_eq!(
+            decide_update(
+                (0, 4, 0),
+                true,
+                Some("1111111"),
+                Some(((0, 4, 2), "v0.4.2")),
+                Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test"))
+            ),
+            UpdateDecision::BothAvailable {
+                official: "v0.4.2",
+                prerelease: "v0.4.3-test"
+            }
+        );
+
+        // 5. Official at latest with newer pre-release
+        assert_eq!(
+            decide_update(
+                (0, 4, 2),
+                false,
+                Some("2222222"),
+                Some(((0, 4, 2), "v0.4.2")),
+                Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test"))
+            ),
+            UpdateDecision::PrereleaseAvailable {
+                prerelease: "v0.4.3-test",
+                same_version_commit: false,
+                official_rollback: None
+            }
+        );
+
+        // 6. Pre-release same version, DIFFERENT commit SHA
+        assert_eq!(
+            decide_update(
+                (0, 4, 3),
+                true,
+                Some("1111111"),
+                Some(((0, 4, 2), "v0.4.2")),
+                Some(((0, 4, 3), Some("2222222abcdef".into()), "v0.4.3-test"))
+            ),
+            UpdateDecision::PrereleaseAvailable {
+                prerelease: "v0.4.3-test",
+                same_version_commit: true,
+                official_rollback: Some("v0.4.2")
+            }
+        );
+
+        // 7. Pre-release same version, SAME commit SHA (7 vs 40)
+        assert_eq!(
+            decide_update(
+                (0, 4, 3),
+                true,
+                Some("867f1b3"),
+                Some(((0, 4, 2), "v0.4.2")),
+                Some((
+                    (0, 4, 3),
+                    Some("867f1b3c7d28793ece5643728947025b1286eee5".into()),
+                    "v0.4.3-test"
+                ))
+            ),
+            UpdateDecision::OnPrereleaseAhead {
+                official: Some("v0.4.2")
+            }
+        );
+
+        // 8. Pre-release same version, unknown local SHA -> no update loop
+        assert_eq!(
+            decide_update(
+                (0, 4, 3),
+                true,
+                None,
+                Some(((0, 4, 2), "v0.4.2")),
+                Some(((0, 4, 3), Some("2222222".into()), "v0.4.3-test"))
+            ),
+            UpdateDecision::OnPrereleaseAhead {
+                official: Some("v0.4.2")
+            }
+        );
+
+        // 9. Official same version with different remote SHA -> UpToDate (never commit-refresh official)
+        assert_eq!(
+            decide_update(
+                (0, 4, 2),
+                false,
+                Some("1111111"),
+                Some(((0, 4, 2), "v0.4.2")),
+                Some(((0, 4, 2), Some("2222222".into()), "v0.4.2-test"))
+            ),
+            UpdateDecision::UpToDate
+        );
+
+        // 10. Pre-release with higher pre-release available
+        assert_eq!(
+            decide_update(
+                (0, 4, 2),
+                true,
+                Some("1111111"),
+                Some(((0, 4, 1), "v0.4.1")),
+                Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test"))
+            ),
+            UpdateDecision::PrereleaseAvailable {
+                prerelease: "v0.4.3-test",
+                same_version_commit: false,
+                official_rollback: Some("v0.4.1")
+            }
+        );
+
+        // 11. Official at latest with no newer pre-release
+        assert_eq!(
+            decide_update(
+                (0, 4, 2),
+                false,
+                Some("2222222"),
+                Some(((0, 4, 2), "v0.4.2")),
+                None
+            ),
+            UpdateDecision::UpToDate
+        );
     }
 }

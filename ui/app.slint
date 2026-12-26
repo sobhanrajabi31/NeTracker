@@ -466,11 +466,17 @@ export component AppWindow inherits Window {
     in-out property <string> about-version-text: "v0.3.10";
     in-out property <int> update-status: 0; // 0=idle, 1=checking, 2=up-to-date, 3=official available, 4=downloading, 5=installing, 6=error, 7=prerelease available, 8=on prerelease ahead
     in-out property <string> update-latest-version: "";
+    in-out property <string> update-latest-tag: "";
+    in-out property <string> update-pre-version: "";
     in-out property <string> update-official-version: "";
+    in-out property <bool> update-has-dual-choice: false;
+    in-out property <bool> update-modal-show-dual: false;
+    in-out property <bool> update-is-commit-refresh: false;
     in-out property <float> update-progress: 0.0;
     in-out property <string> update-error: "";
     in-out property <bool> update-modal-open: false;
     in-out property <bool> update-modal-is-prerelease: false;
+    in-out property <bool> include-prereleases: false;
     in-out property <string> backend-text: "Windows ETW";
     in-out property <string> data-folder-text: "";
     in-out property <string> repo-url: "https://github.com/sobhanrajabi31/NeTracker";
@@ -519,6 +525,7 @@ export component AppWindow inherits Window {
     callback toggle-startup(bool);
     callback toggle-close-to-tray(bool);
     callback toggle-start-minimized(bool);
+    callback toggle-include-prereleases(bool);
     callback toggle-prefer-x11(bool);
     callback reset-usage();
     callback chart-hover(float);
@@ -527,6 +534,7 @@ export component AppWindow inherits Window {
     callback open-data-folder();
     callback check-for-updates();
     callback install-update();
+    callback install-prerelease();
     callback install-rollback();
     callback dismiss-update-modal();
     callback toggle-focus(bool);
@@ -2377,6 +2385,24 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Pre-release update notifications"; color: c-text; font-size: 13px; }
+                                        Text { text: "Show startup prompts for test pre-release builds on official releases."; color: c-muted; font-size: 11px; wrap: word-wrap; }
+                                    }
+                                    ToggleSwitch {
+                                        checked: include-prereleases;
+                                        track-off: c-line;
+                                        track-on: c-green;
+                                        thumb-off: c-muted;
+                                        thumb-on: c-on-accent;
+                                        y: (parent.height - self.height) / 2;
+                                        toggled(v) => { root.toggle-include-prereleases(v); }
+                                    }
+                                }
+
                                 if is-linux: HorizontalLayout {
                                     alignment: space-between;
                                     VerticalLayout {
@@ -2775,8 +2801,8 @@ export component AppWindow inherits Window {
                                         if update-status == 7: HorizontalLayout {
                                             spacing: 8px;
                                             Text {
-                                                text: "Up to date";
-                                                color: c-green;
+                                                text: update-is-commit-refresh ? "Test update" : "Up to date";
+                                                color: update-is-commit-refresh ? (dark-mode ? #F5C96B : #8A5A00) : c-green;
                                                 font-size: 12px;
                                                 font-weight: 600;
                                                 vertical-alignment: center;
@@ -2818,6 +2844,35 @@ export component AppWindow inherits Window {
                                         wrap: word-wrap;
                                     }
 
+                                    if update-status == 3 && update-has-dual-choice: Rectangle {
+                                        border-radius: 10px;
+                                        background: dark-mode ? #231D10 : #FEF7E6;
+                                        border-width: 1px;
+                                        border-color: dark-mode ? #6B4F12 : #F2D08A;
+                                        HorizontalLayout {
+                                            padding: 10px;
+                                            spacing: 10px;
+                                            alignment: space-between;
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: "Test pre-release " + update-pre-version + " is also available (may contain bugs).";
+                                                color: dark-mode ? #F5C96B : #8A5A00;
+                                                font-size: 11px;
+                                                wrap: word-wrap;
+                                                vertical-alignment: center;
+                                            }
+                                            ActionButton {
+                                                label: "Jump to test";
+                                                bg-color: c-bg;
+                                                bg-hover: c-raised;
+                                                border-clr: dark-mode ? #8A6518 : #E0B252;
+                                                text-clr: dark-mode ? #F5C96B : #8A5A00;
+                                                y: (parent.height - self.height) / 2;
+                                                clicked => { root.install-prerelease(); }
+                                            }
+                                        }
+                                    }
+
                                     if update-status == 7: Rectangle {
                                         border-radius: 10px;
                                         background: dark-mode ? #231D10 : #FEF7E6;
@@ -2829,20 +2884,51 @@ export component AppWindow inherits Window {
                                             alignment: space-between;
                                             Text {
                                                 horizontal-stretch: 1;
-                                                text: "Test pre-release " + update-latest-version + " is available. It may contain bugs — want to try it?";
+                                                text: update-is-commit-refresh
+                                                    ? ("New commit available for " + update-latest-version + ".")
+                                                    : ("Test pre-release " + update-latest-version + " is available. It may contain bugs — want to try it?");
                                                 color: dark-mode ? #F5C96B : #8A5A00;
                                                 font-size: 11px;
                                                 wrap: word-wrap;
                                                 vertical-alignment: center;
                                             }
                                             ActionButton {
-                                                label: "Try pre-release";
+                                                label: update-is-commit-refresh ? "Update build" : "Try pre-release";
                                                 bg-color: c-bg;
                                                 bg-hover: c-raised;
                                                 border-clr: dark-mode ? #8A6518 : #E0B252;
                                                 text-clr: dark-mode ? #F5C96B : #8A5A00;
                                                 y: (parent.height - self.height) / 2;
-                                                clicked => { root.install-update(); }
+                                                clicked => { root.install-prerelease(); }
+                                            }
+                                        }
+                                    }
+
+                                    if update-status == 7 && update-official-version != "": Rectangle {
+                                        border-radius: 10px;
+                                        background: c-bg;
+                                        border-width: 1px;
+                                        border-color: c-line;
+                                        HorizontalLayout {
+                                            padding: 10px;
+                                            spacing: 10px;
+                                            alignment: space-between;
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: "Latest official release is " + update-official-version + ".";
+                                                color: c-muted;
+                                                font-size: 11px;
+                                                wrap: word-wrap;
+                                                vertical-alignment: center;
+                                            }
+                                            ActionButton {
+                                                label: "Switch to official";
+                                                bg-color: c-surface;
+                                                bg-hover: c-raised;
+                                                border-clr: c-line;
+                                                text-clr: c-text;
+                                                y: (parent.height - self.height) / 2;
+                                                clicked => { root.install-rollback(); }
                                             }
                                         }
                                     }
@@ -3042,7 +3128,7 @@ export component AppWindow inherits Window {
         TouchArea {}
 
         Rectangle {
-            width: min(320px, root.width - 48px);
+            width: min(340px, root.width - 48px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             height: modal-layout.preferred-height;
@@ -3069,13 +3155,13 @@ export component AppWindow inherits Window {
                         spacing: 2px;
                         alignment: center;
                         Text {
-                            text: update-modal-is-prerelease ? "Test pre-release available" : "Update available";
+                            text: update-is-commit-refresh ? "New test build available" : (update-modal-is-prerelease ? "Test pre-release available" : "Update available");
                             color: c-text;
                             font-size: 15px;
                             font-weight: 600;
                         }
                         Text {
-                            text: version-text + "  →  " + update-latest-version;
+                            text: update-is-commit-refresh ? update-latest-version : (version-text + "  →  " + update-latest-version);
                             color: update-modal-is-prerelease ? (dark-mode ? #F5C96B : #8A5A00) : c-green;
                             font-size: 12px;
                             font-weight: 600;
@@ -3094,7 +3180,9 @@ export component AppWindow inherits Window {
                         padding-top: 7px;
                         padding-bottom: 7px;
                         Text {
-                            text: "Test build — may contain bugs.";
+                            text: update-is-commit-refresh
+                                ? "A newer commit was published for your test build."
+                                : "Test build — may contain bugs.";
                             color: dark-mode ? #F5C96B : #8A5A00;
                             font-size: 11px;
                             wrap: word-wrap;
@@ -3107,6 +3195,35 @@ export component AppWindow inherits Window {
                     color: c-muted;
                     font-size: 12px;
                     wrap: word-wrap;
+                }
+
+                if !update-modal-is-prerelease && update-modal-show-dual && update-status != 4 && update-status != 5: Rectangle {
+                    border-radius: 8px;
+                    background: dark-mode ? #231D10 : #FEF7E6;
+                    border-width: 1px;
+                    border-color: dark-mode ? #6B4F12 : #F2D08A;
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 8px;
+                        alignment: space-between;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Test " + update-pre-version + " is also ahead.";
+                            color: dark-mode ? #F5C96B : #8A5A00;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        ActionButton {
+                            label: "Jump to test";
+                            bg-color: c-bg;
+                            bg-hover: c-raised;
+                            border-clr: dark-mode ? #8A6518 : #E0B252;
+                            text-clr: dark-mode ? #F5C96B : #8A5A00;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.install-prerelease(); }
+                        }
+                    }
                 }
 
                 HorizontalLayout {
@@ -3125,7 +3242,7 @@ export component AppWindow inherits Window {
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                root.open-url(root.repo-url + "/releases/tag/" + root.update-latest-version);
+                                root.open-url(root.repo-url + "/releases/tag/" + root.update-latest-tag);
                             }
                         }
                     }
@@ -3172,7 +3289,7 @@ export component AppWindow inherits Window {
                     alignment: end;
                     spacing: 8px;
                     if update-status != 5: ActionButton {
-                        label: update-modal-is-prerelease ? "Stay on official" : "Later";
+                        label: update-modal-is-prerelease && !update-is-commit-refresh ? "Stay on official" : "Later";
                         bg-color: c-bg;
                         bg-hover: c-raised;
                         border-clr: c-line;
@@ -3180,7 +3297,7 @@ export component AppWindow inherits Window {
                         clicked => { root.dismiss-update-modal(); }
                     }
                     if update-status != 4 && update-status != 5: ActionButton {
-                        label: update-status == 6 ? "Retry install" : (update-modal-is-prerelease ? "Try pre-release" : "Install update");
+                        label: update-status == 6 ? "Retry install" : (update-is-commit-refresh ? "Update build" : (update-modal-is-prerelease ? "Try pre-release" : "Install update"));
                         bg-color: c-green;
                         bg-hover: c-green;
                         border-clr: c-green;
