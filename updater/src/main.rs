@@ -592,28 +592,16 @@ fn extract_release_commit_sha(item: &serde_json::Value) -> Option<String> {
     None
 }
 
+fn is_rollback_locked() -> bool {
+    env!("NETRACKER_LOCK_ROLLBACK") == "true"
+}
+
 fn compiled_min_rollback_version() -> (u64, u64, u64) {
     parse_semver(env!("NETRACKER_MIN_ROLLBACK_VERSION")).unwrap_or((0, 4, 0))
 }
 
 fn format_semver(v: (u64, u64, u64)) -> String {
     format!("v{}.{}.{}", v.0, v.1, v.2)
-}
-
-fn read_disk_compat_floor(dir: &Path) -> Option<(u64, u64, u64)> {
-    let text = fs::read_to_string(dir.join("compat_floor.txt")).ok()?;
-    parse_semver(text.trim())
-}
-
-fn raise_disk_compat_floor(dir: &Path, floor: (u64, u64, u64)) {
-    let existing = read_disk_compat_floor(dir);
-    if existing.map(|v| floor > v).unwrap_or(true) {
-        let _ = fs::create_dir_all(dir);
-        let _ = fs::write(
-            dir.join("compat_floor.txt"),
-            format!("{}.{}.{}", floor.0, floor.1, floor.2),
-        );
-    }
 }
 
 fn extract_rollback_lock(item: &serde_json::Value) -> Option<(u64, u64, u64)> {
@@ -804,16 +792,6 @@ fn draw_progress(downloaded: u64, total: u64) {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum RollbackState<T> {
-    None,
-    Allowed(T),
-    Blocked {
-        official: T,
-        locked_at: (u64, u64, u64),
-    },
-}
-
-#[derive(Debug, PartialEq, Eq)]
 enum UpdateDecision<T> {
     OfficialOnly(T),
     BothAvailable {
@@ -823,10 +801,10 @@ enum UpdateDecision<T> {
     PrereleaseAvailable {
         prerelease: T,
         same_version_commit: bool,
-        rollback: RollbackState<T>,
+        official_rollback: Option<T>,
     },
     OnPrereleaseAhead {
-        rollback: RollbackState<T>,
+        official: Option<T>,
     },
     UpToDate,
 }
@@ -835,6 +813,7 @@ fn decide_update<T: Clone>(
     local_ver: Option<(u64, u64, u64)>,
     local_is_pre: bool,
     local_sha: Option<&str>,
+    rollback_locked: bool,
     min_rollback_floor: (u64, u64, u64),
     latest_official: Option<((u64, u64, u64), T)>,
     latest_pre: Option<((u64, u64, u64), Option<String>, T)>,
@@ -847,7 +826,7 @@ fn decide_update<T: Clone>(
             return UpdateDecision::PrereleaseAvailable {
                 prerelease: pre_val,
                 same_version_commit: false,
-                rollback: RollbackState::None,
+                official_rollback: None,
             };
         }
         return UpdateDecision::UpToDate;
@@ -868,43 +847,40 @@ fn decide_update<T: Clone>(
         }
     }
 
-    let rollback = if local_is_pre {
-        match latest_official.filter(|(off_ver, _)| *off_ver < lv) {
-            Some((ov, val)) if ov < min_rollback_floor => RollbackState::Blocked {
-                official: val,
-                locked_at: min_rollback_floor,
-            },
-            Some((_, val)) => RollbackState::Allowed(val),
-            None => RollbackState::None,
-        }
+    // 2. Rollback is silently omitted when locked or below the compatibility floor.
+    let official_rollback = if local_is_pre && !rollback_locked {
+        latest_official
+            .filter(|(ov, _)| *ov < lv && *ov >= min_rollback_floor)
+            .map(|(_, val)| val)
     } else {
-        RollbackState::None
+        None
     };
 
-    // 2. Test pre-release strictly higher than current, OR same version with a newer commit on -test only
     if let Some((pre_ver, pre_sha, pre_val)) = latest_pre {
         if pre_ver > lv {
             return UpdateDecision::PrereleaseAvailable {
                 prerelease: pre_val,
                 same_version_commit: false,
-                rollback,
+                official_rollback,
             };
         }
         if local_is_pre && pre_ver == lv && sha_differs(local_sha, pre_sha.as_deref()) {
             return UpdateDecision::PrereleaseAvailable {
                 prerelease: pre_val,
                 same_version_commit: true,
-                rollback,
+                official_rollback,
             };
         }
     }
 
-    // 3. No higher official or test release: if currently on a test pre-release, offer rollback if unlocked
+    // 3. No higher official or test release: if currently on a test pre-release, offer rollback only if unlocked
     if local_is_pre {
-        return UpdateDecision::OnPrereleaseAhead { rollback };
+        return UpdateDecision::OnPrereleaseAhead {
+            official: official_rollback,
+        };
     }
 
-    // 4. Official and no higher release: strictly up to date (never offer rollback)
+    // 4. Official and no higher release: strictly up to date
     UpdateDecision::UpToDate
 }
 
@@ -1026,11 +1002,6 @@ fn run_interactive() -> Result<(), String> {
     }
 
     let mut effective_floor = compiled_min_rollback_version();
-    if let Some(disk_floor) = read_disk_compat_floor(&data_dir) {
-        if disk_floor > effective_floor {
-            effective_floor = disk_floor;
-        }
-    }
     if let Some(lv) = local_ver {
         for item in &list {
             if item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -1056,6 +1027,7 @@ fn run_interactive() -> Result<(), String> {
         local_ver,
         local_is_pre,
         local_sha.as_deref(),
+        is_rollback_locked(),
         effective_floor,
         latest_official,
         latest_pre,
@@ -1069,7 +1041,7 @@ fn run_interactive() -> Result<(), String> {
             if let Some(lock) = choice.rollback_lock {
                 if local_ver.map(|lv| lock > lv).unwrap_or(false) {
                     println!(
-                        "  {C_YELLOW}!{C_RESET} One-way upgrade: data format changed in {C_BOLD}{}{C_RESET} — rollback below it is locked.",
+                        "  {C_YELLOW}!{C_RESET} One-way upgrade: cannot roll back below {C_BOLD}{}{C_RESET} after installing.",
                         format_semver(lock)
                     );
                 }
@@ -1108,7 +1080,7 @@ fn run_interactive() -> Result<(), String> {
         UpdateDecision::PrereleaseAvailable {
             prerelease,
             same_version_commit,
-            rollback,
+            official_rollback,
         } => {
             if same_version_commit {
                 let lsha = local_sha
@@ -1130,13 +1102,13 @@ fn run_interactive() -> Result<(), String> {
             if let Some(lock) = prerelease.rollback_lock {
                 if local_ver.map(|lv| lock > lv).unwrap_or(false) {
                     println!(
-                        "  {C_YELLOW}!{C_RESET} One-way upgrade: data format changed in {C_BOLD}{}{C_RESET} — rollback below it is locked.",
+                        "  {C_YELLOW}!{C_RESET} One-way upgrade: cannot roll back below {C_BOLD}{}{C_RESET} after installing.",
                         format_semver(lock)
                     );
                 }
             }
-            match rollback {
-                RollbackState::Allowed(off) => match prompt_choice(&format!(
+            if let Some(off) = official_rollback {
+                match prompt_choice(&format!(
                     "[1] Update to {}  [2] Switch to official {}  [N] Cancel",
                     prerelease.tag, off.tag
                 )) {
@@ -1146,75 +1118,39 @@ fn run_interactive() -> Result<(), String> {
                         println!("  {C_MUTED}Cancelled. Staying on current version.{C_RESET}");
                         return Ok(());
                     }
-                },
-                RollbackState::Blocked {
-                    official,
-                    locked_at,
-                } => {
-                    println!(
-                        "  {C_MUTED}Rollback to {} is locked (data format changed in {}).{C_RESET}",
-                        official.tag,
-                        format_semver(locked_at)
-                    );
-                    let q = if same_version_commit {
-                        format!("Update test build {}?", prerelease.tag)
-                    } else {
-                        format!("Try test pre-release {}?", prerelease.tag)
-                    };
-                    if prompt_yes_no(&q) {
-                        prerelease
-                    } else {
-                        println!("  {C_MUTED}Cancelled. Staying on current version.{C_RESET}");
-                        return Ok(());
-                    }
                 }
-                RollbackState::None => {
-                    let q = if same_version_commit {
-                        format!("Update test build {}?", prerelease.tag)
-                    } else {
-                        format!("Try test pre-release {}?", prerelease.tag)
-                    };
-                    if prompt_yes_no(&q) {
-                        prerelease
-                    } else {
-                        println!("  {C_MUTED}Cancelled. Staying on current version.{C_RESET}");
-                        return Ok(());
-                    }
+            } else {
+                let q = if same_version_commit {
+                    format!("Update test build {}?", prerelease.tag)
+                } else {
+                    format!("Try test pre-release {}?", prerelease.tag)
+                };
+                if prompt_yes_no(&q) {
+                    prerelease
+                } else {
+                    println!("  {C_MUTED}Cancelled. Staying on current version.{C_RESET}");
+                    return Ok(());
                 }
             }
         }
-        UpdateDecision::OnPrereleaseAhead { rollback } => {
+        UpdateDecision::OnPrereleaseAhead { official } => {
             println!(
                 "  {C_GREEN}✓{C_RESET} Already up to date (test pre-release {C_BOLD}v{}{C_RESET}).",
                 installed_raw
             );
-            match rollback {
-                RollbackState::Allowed(off) => {
-                    println!(
-                        "  {C_MUTED}Latest official release is {}. You can roll back if needed.{C_RESET}",
-                        off.tag
-                    );
-                    if prompt_yes_no(&format!("Switch back to official {}?", off.tag)) {
-                        off
-                    } else {
-                        println!("  {C_MUTED}Cancelled. Staying on current version.{C_RESET}");
-                        return Ok(());
-                    }
-                }
-                RollbackState::Blocked {
-                    official,
-                    locked_at,
-                } => {
-                    println!(
-                        "  {C_YELLOW}!{C_RESET} Rollback to {} is locked (data format changed in {}).",
-                        official.tag,
-                        format_semver(locked_at)
-                    );
+            if let Some(off) = official {
+                println!(
+                    "  {C_MUTED}Latest official release is {}. You can roll back if needed.{C_RESET}",
+                    off.tag
+                );
+                if prompt_yes_no(&format!("Switch back to official {}?", off.tag)) {
+                    off
+                } else {
+                    println!("  {C_MUTED}Cancelled. Staying on current version.{C_RESET}");
                     return Ok(());
                 }
-                RollbackState::None => {
-                    return Ok(());
-                }
+            } else {
+                return Ok(());
             }
         }
         UpdateDecision::UpToDate => {
@@ -1225,7 +1161,6 @@ fn run_interactive() -> Result<(), String> {
             return Ok(());
         }
     };
-    let chosen_lock = chosen.rollback_lock;
     let tag = chosen.tag.clone();
     let want_asset = chosen.asset_name.clone();
     let asset_url = chosen.asset_url.clone();
@@ -1339,9 +1274,6 @@ fn run_interactive() -> Result<(), String> {
     replace_macos(0, &target, &staged_path, false)?;
 
     write_installed_version_file(&data_dir, &stored_version);
-    if let Some(lock) = chosen_lock {
-        raise_disk_compat_floor(&data_dir, lock);
-    }
     println!(
         "  {C_GREEN}✓{C_RESET} Updated to {C_BOLD}{}{C_RESET}. You can now launch NeTracker.",
         tag
@@ -1455,6 +1387,7 @@ mod tests {
             Some((0, 3, 9)),
             false,
             None,
+            false,
             (0, 4, 0),
             Some(((0, 3, 10), "v0.3.10")),
             None,
@@ -1468,6 +1401,7 @@ mod tests {
             Some((0, 4, 0)),
             true,
             Some("1111111"),
+            false,
             (0, 4, 0),
             Some(((0, 4, 2), "v0.4.2")),
             Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test")),
@@ -1487,6 +1421,7 @@ mod tests {
             Some((0, 3, 10)),
             true,
             Some("1111111"),
+            true,
             (0, 4, 0),
             Some(((0, 3, 10), "v0.3.10")),
             Some(((0, 3, 10), Some("1111111".into()), "v0.3.10-test")),
@@ -1500,6 +1435,7 @@ mod tests {
             Some((0, 3, 9)),
             false,
             Some("1111111"),
+            false,
             (0, 4, 0),
             Some(((0, 3, 9), "v0.3.9")),
             Some(((0, 3, 10), Some("2222222".into()), "v0.3.10-test")),
@@ -1509,7 +1445,7 @@ mod tests {
             UpdateDecision::PrereleaseAvailable {
                 prerelease: "v0.3.10-test",
                 same_version_commit: false,
-                rollback: RollbackState::None,
+                official_rollback: None,
             }
         );
     }
@@ -1520,6 +1456,7 @@ mod tests {
             Some((0, 4, 3)),
             true,
             Some("1111111"),
+            false,
             (0, 4, 0),
             Some(((0, 4, 2), "v0.4.2")),
             Some(((0, 4, 3), Some("2222222".into()), "v0.4.3-test")),
@@ -1529,30 +1466,37 @@ mod tests {
             UpdateDecision::PrereleaseAvailable {
                 prerelease: "v0.4.3-test",
                 same_version_commit: true,
-                rollback: RollbackState::Allowed("v0.4.2"),
+                official_rollback: Some("v0.4.2"),
             }
         );
     }
 
     #[test]
-    fn prerelease_ahead_same_commit_blocked_by_floor() {
+    fn prerelease_ahead_same_commit_hidden_when_locked() {
         let d = decide_update(
             Some((0, 5, 1)),
             true,
             Some("867f1b3"),
+            true,
+            (0, 4, 0),
+            Some(((0, 4, 4), "v0.4.4")),
+            Some(((0, 5, 1), Some("867f1b3abcdef".into()), "v0.5.1-test")),
+        );
+        assert_eq!(d, UpdateDecision::OnPrereleaseAhead { official: None });
+    }
+
+    #[test]
+    fn prerelease_ahead_same_commit_hidden_by_floor() {
+        let d = decide_update(
+            Some((0, 5, 1)),
+            true,
+            Some("867f1b3"),
+            false,
             (0, 5, 0),
             Some(((0, 4, 4), "v0.4.4")),
             Some(((0, 5, 1), Some("867f1b3abcdef".into()), "v0.5.1-test")),
         );
-        assert_eq!(
-            d,
-            UpdateDecision::OnPrereleaseAhead {
-                rollback: RollbackState::Blocked {
-                    official: "v0.4.4",
-                    locked_at: (0, 5, 0),
-                },
-            }
-        );
+        assert_eq!(d, UpdateDecision::OnPrereleaseAhead { official: None });
     }
 
     #[test]
@@ -1561,6 +1505,7 @@ mod tests {
             Some((0, 4, 2)),
             false,
             Some("1111111"),
+            false,
             (0, 4, 0),
             Some(((0, 4, 2), "v0.4.2")),
             Some(((0, 4, 2), Some("2222222".into()), "v0.4.2-test")),
@@ -1574,6 +1519,7 @@ mod tests {
             Some((0, 3, 9)),
             false,
             None,
+            false,
             (0, 4, 0),
             Some(((0, 3, 9), "v0.3.9")),
             None,

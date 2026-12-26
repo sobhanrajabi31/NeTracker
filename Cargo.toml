@@ -2,9 +2,10 @@
 members = [".", "updater"]
 
 [workspace.metadata.netracker]
-# Data/config compatibility floor (red flag). Bump whenever a release changes
-# saved user data (config.json / usage.json) in a way older versions cannot safely read.
-# Rolling back to any version strictly below this floor is blocked in both GUI and CLI.
+# Data/config compatibility lock (red flag). Set lock_rollback = true or bump
+# min_rollback_version whenever a release changes saved user data (config.json / usage.json)
+# in a way older versions cannot safely read. Compiled directly into both binaries.
+lock_rollback = false
 min_rollback_version = "0.4.0"
 
 [package]

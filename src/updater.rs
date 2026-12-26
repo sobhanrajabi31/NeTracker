@@ -61,16 +61,6 @@ impl ReleaseInfo {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RollbackState<T> {
-    None,
-    Allowed(T),
-    Blocked {
-        official: T,
-        locked_at: (u64, u64, u64),
-    },
-}
-
 #[derive(Clone, Debug)]
 pub enum UpdateEvent {
     Checking,
@@ -83,14 +73,18 @@ pub enum UpdateEvent {
     PrereleaseAvailable {
         prerelease: ReleaseInfo,
         same_version_commit: bool,
-        rollback: RollbackState<ReleaseInfo>,
+        official_rollback: Option<ReleaseInfo>,
     },
     OnPrereleaseAhead {
-        rollback: RollbackState<ReleaseInfo>,
+        official: Option<ReleaseInfo>,
     },
     DownloadProgress(f32),
     Installing,
     Error(String),
+}
+
+pub fn is_rollback_locked() -> bool {
+    env!("NETRACKER_LOCK_ROLLBACK") == "true"
 }
 
 pub fn compiled_min_rollback_version() -> (u64, u64, u64) {
@@ -99,26 +93,6 @@ pub fn compiled_min_rollback_version() -> (u64, u64, u64) {
 
 pub fn format_semver(v: (u64, u64, u64)) -> String {
     format!("v{}.{}.{}", v.0, v.1, v.2)
-}
-
-fn read_disk_compat_floor(dir: &Path) -> Option<(u64, u64, u64)> {
-    let text = fs::read_to_string(dir.join("compat_floor.txt")).ok()?;
-    parse_semver(text.trim())
-}
-
-pub fn sync_compat_floor() {
-    let compiled = compiled_min_rollback_version();
-    if let Ok(dir) = storage::directory() {
-        let existing = read_disk_compat_floor(&dir);
-        let needs_write = existing.map(|v| compiled > v).unwrap_or(true);
-        if needs_write {
-            let _ = fs::create_dir_all(&dir);
-            let _ = fs::write(
-                dir.join("compat_floor.txt"),
-                format!("{}.{}.{}", compiled.0, compiled.1, compiled.2),
-            );
-        }
-    }
 }
 
 fn extract_rollback_lock(item: &serde_json::Value) -> Option<(u64, u64, u64)> {
@@ -276,10 +250,10 @@ enum UpdateDecision<T> {
     PrereleaseAvailable {
         prerelease: T,
         same_version_commit: bool,
-        rollback: RollbackState<T>,
+        official_rollback: Option<T>,
     },
     OnPrereleaseAhead {
-        rollback: RollbackState<T>,
+        official: Option<T>,
     },
     UpToDate,
 }
@@ -288,6 +262,7 @@ fn decide_update<T: Clone>(
     local_ver: (u64, u64, u64),
     local_is_pre: bool,
     local_sha: Option<&str>,
+    rollback_locked: bool,
     min_rollback_floor: (u64, u64, u64),
     latest_official: Option<((u64, u64, u64), T)>,
     latest_pre: Option<((u64, u64, u64), Option<String>, T)>,
@@ -307,18 +282,13 @@ fn decide_update<T: Clone>(
         }
     }
 
-    // 2. Otherwise check pre-release channel (newer version, or same-version new commit on -test only).
-    let rollback = if local_is_pre {
-        match latest_official.filter(|(ov, _)| *ov < local_ver) {
-            Some((ov, o)) if ov < min_rollback_floor => RollbackState::Blocked {
-                official: o,
-                locked_at: min_rollback_floor,
-            },
-            Some((_, o)) => RollbackState::Allowed(o),
-            None => RollbackState::None,
-        }
+    // 2. Rollback is silently omitted when locked or below the compatibility floor.
+    let official_rollback = if local_is_pre && !rollback_locked {
+        latest_official
+            .filter(|(ov, _)| *ov < local_ver && *ov >= min_rollback_floor)
+            .map(|(_, o)| o)
     } else {
-        RollbackState::None
+        None
     };
 
     if let Some((pre_ver, pre_sha, pre_info)) = latest_pre {
@@ -326,21 +296,23 @@ fn decide_update<T: Clone>(
             return UpdateDecision::PrereleaseAvailable {
                 prerelease: pre_info,
                 same_version_commit: false,
-                rollback,
+                official_rollback,
             };
         }
         if local_is_pre && pre_ver == local_ver && sha_differs(local_sha, pre_sha.as_deref()) {
             return UpdateDecision::PrereleaseAvailable {
                 prerelease: pre_info,
                 same_version_commit: true,
-                rollback,
+                official_rollback,
             };
         }
     }
 
-    // 3. Running a pre-release ahead of latest official: up to date, optional rollback (if unlocked).
+    // 3. Running a pre-release ahead of latest official: up to date (rollback shown only if unlocked).
     if local_is_pre {
-        return UpdateDecision::OnPrereleaseAhead { rollback };
+        return UpdateDecision::OnPrereleaseAhead {
+            official: official_rollback,
+        };
     }
 
     UpdateDecision::UpToDate
@@ -482,13 +454,6 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
     let local_sha = Some(current_git_sha()).filter(|s| is_valid_hex_sha(s));
 
     let mut effective_floor = compiled_min_rollback_version();
-    if let Ok(dir) = storage::directory() {
-        if let Some(disk_floor) = read_disk_compat_floor(&dir) {
-            if disk_floor > effective_floor {
-                effective_floor = disk_floor;
-            }
-        }
-    }
     for item in &list {
         if item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
             continue;
@@ -512,6 +477,7 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
         local_ver,
         local_is_pre,
         local_sha,
+        is_rollback_locked(),
         effective_floor,
         latest_official,
         latest_pre,
@@ -527,14 +493,14 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
         UpdateDecision::PrereleaseAvailable {
             prerelease,
             same_version_commit,
-            rollback,
+            official_rollback,
         } => UpdateEvent::PrereleaseAvailable {
             prerelease,
             same_version_commit,
-            rollback,
+            official_rollback,
         },
-        UpdateDecision::OnPrereleaseAhead { rollback } => {
-            UpdateEvent::OnPrereleaseAhead { rollback }
+        UpdateDecision::OnPrereleaseAhead { official } => {
+            UpdateEvent::OnPrereleaseAhead { official }
         }
         UpdateDecision::UpToDate => UpdateEvent::UpToDate,
     };
@@ -991,6 +957,7 @@ mod tests {
                 (0, 4, 0),
                 false,
                 Some("1111111"),
+                false,
                 floor,
                 Some(((0, 4, 1), "v0.4.1")),
                 None
@@ -1004,6 +971,7 @@ mod tests {
                 (0, 4, 0),
                 false,
                 Some("1111111"),
+                false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
                 Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test"))
@@ -1020,6 +988,7 @@ mod tests {
                 (0, 4, 0),
                 true,
                 Some("1111111"),
+                true,
                 floor,
                 Some(((0, 4, 0), "v0.4.0")),
                 None
@@ -1033,6 +1002,7 @@ mod tests {
                 (0, 4, 0),
                 true,
                 Some("1111111"),
+                false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
                 Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test"))
@@ -1049,6 +1019,7 @@ mod tests {
                 (0, 4, 2),
                 false,
                 Some("2222222"),
+                false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
                 Some(((0, 4, 3), Some("3333333".into()), "v0.4.3-test"))
@@ -1056,7 +1027,7 @@ mod tests {
             UpdateDecision::PrereleaseAvailable {
                 prerelease: "v0.4.3-test",
                 same_version_commit: false,
-                rollback: RollbackState::None
+                official_rollback: None
             }
         );
 
@@ -1066,6 +1037,7 @@ mod tests {
                 (0, 4, 3),
                 true,
                 Some("1111111"),
+                false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
                 Some(((0, 4, 3), Some("2222222abcdef".into()), "v0.4.3-test"))
@@ -1073,49 +1045,45 @@ mod tests {
             UpdateDecision::PrereleaseAvailable {
                 prerelease: "v0.4.3-test",
                 same_version_commit: true,
-                rollback: RollbackState::Allowed("v0.4.2")
+                official_rollback: Some("v0.4.2")
             }
         );
 
-        // 7. Pre-release ahead, rollback BLOCKED by red flag floor
+        // 7. Pre-release ahead, rollback silently HIDDEN by lock_rollback=true
         assert_eq!(
             decide_update(
                 (0, 5, 1),
                 true,
                 Some("867f1b3"),
+                true,
+                floor,
+                Some(((0, 4, 4), "v0.4.4")),
+                Some(((0, 5, 1), Some("867f1b3abcdef".into()), "v0.5.1-test"))
+            ),
+            UpdateDecision::OnPrereleaseAhead { official: None }
+        );
+
+        // 8. Pre-release ahead, rollback silently HIDDEN by min_rollback_floor
+        assert_eq!(
+            decide_update(
+                (0, 5, 1),
+                true,
+                Some("867f1b3"),
+                false,
                 (0, 5, 0),
                 Some(((0, 4, 4), "v0.4.4")),
                 Some(((0, 5, 1), Some("867f1b3abcdef".into()), "v0.5.1-test"))
             ),
-            UpdateDecision::OnPrereleaseAhead {
-                rollback: RollbackState::Blocked {
-                    official: "v0.4.4",
-                    locked_at: (0, 5, 0)
-                }
-            }
+            UpdateDecision::OnPrereleaseAhead { official: None }
         );
 
-        // 8. Pre-release same version, unknown local SHA -> no update loop, rollback ALLOWED
-        assert_eq!(
-            decide_update(
-                (0, 4, 3),
-                true,
-                None,
-                floor,
-                Some(((0, 4, 2), "v0.4.2")),
-                Some(((0, 4, 3), Some("2222222".into()), "v0.4.3-test"))
-            ),
-            UpdateDecision::OnPrereleaseAhead {
-                rollback: RollbackState::Allowed("v0.4.2")
-            }
-        );
-
-        // 9. Official same version with different remote SHA -> UpToDate (never commit-refresh official)
+        // 9. Official same version with different remote SHA -> UpToDate
         assert_eq!(
             decide_update(
                 (0, 4, 2),
                 false,
                 Some("1111111"),
+                false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
                 Some(((0, 4, 2), Some("2222222".into()), "v0.4.2-test"))
@@ -1123,12 +1091,13 @@ mod tests {
             UpdateDecision::UpToDate
         );
 
-        // 10. Pre-release with higher pre-release available, rollback BLOCKED by floor
+        // 10. Pre-release with higher pre-release available, rollback silently HIDDEN by floor
         assert_eq!(
             decide_update(
                 (0, 5, 1),
                 true,
                 Some("1111111"),
+                false,
                 (0, 5, 0),
                 Some(((0, 4, 4), "v0.4.4")),
                 Some(((0, 5, 2), Some("3333333".into()), "v0.5.2-test"))
@@ -1136,10 +1105,7 @@ mod tests {
             UpdateDecision::PrereleaseAvailable {
                 prerelease: "v0.5.2-test",
                 same_version_commit: false,
-                rollback: RollbackState::Blocked {
-                    official: "v0.4.4",
-                    locked_at: (0, 5, 0)
-                }
+                official_rollback: None
             }
         );
 
@@ -1149,6 +1115,7 @@ mod tests {
                 (0, 4, 2),
                 false,
                 Some("2222222"),
+                false,
                 floor,
                 Some(((0, 4, 2), "v0.4.2")),
                 None

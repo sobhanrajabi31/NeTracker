@@ -80,7 +80,11 @@ jobs:
             TITLE="NeTracker v${VERSION} (Test Pre-Release — ${BRANCH})"
           fi
 
+          LOCK_ROLLBACK=$(grep -E '^lock_rollback\s*=' Cargo.toml | head -n1 | sed -E 's/^lock_rollback\s*=\s*([^ #]+).*/\1/')
           MIN_ROLLBACK=$(grep -E '^min_rollback_version\s*=\s*"' Cargo.toml | head -n1 | sed -E 's/^min_rollback_version\s*=\s*"([^"]+)".*/\1/')
+          if [ "$LOCK_ROLLBACK" = "true" ]; then
+            MIN_ROLLBACK="$VERSION"
+          fi
           if [ -z "$MIN_ROLLBACK" ]; then
             MIN_ROLLBACK="0.4.0"
           fi

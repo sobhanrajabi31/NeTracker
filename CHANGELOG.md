@@ -4,7 +4,7 @@ All notable changes to NeTracker follow [Semantic Versioning](https://semver.org
 
 ## [0.4.4] - 2026-12-26
 
-- **Data-compatibility rollback lock (`Cargo.toml`, `build.rs`, `updater/build.rs`, `src/updater.rs`, `updater/src/main.rs`, `src/main.rs`, `ui/app.slint`):** Enforce a 3-layer `min_rollback_version` red flag (`0.4.0` baseline for the `focus_profiles` schema migration) compiled into both binaries, persisted monotonically in `compat_floor.txt`, and published in release `Rollback-Lock` metadata. Block rollbacks below the floor in both GUI (`Locked` state, `rollback_release = None`) and CLI updater, and warn before one-way upgrades.
+- **Data-compatibility rollback lock (`Cargo.toml`, `build.rs`, `updater/build.rs`, `src/updater.rs`, `updater/src/main.rs`, `src/main.rs`, `ui/app.slint`):** Compile `lock_rollback` (`bool`) and `min_rollback_version` (`0.4.0` baseline for `focus_profiles`) directly into both binaries with zero disk `.txt` files, enforce release `Rollback-Lock` metadata, silently omit all rollback UI/CLI options when locked, and warn before one-way upgrades.
 - **Range pre-release cleanup (`.github/workflows/build.yml`, `.github/workflows/sync-release-notes.yml`, `README.md`):** On official release publish, delete every pre-release and tag in `(prev_official, target_official]` instead of only matching `v<version>-*`, and preserve `Rollback-Lock` metadata when syncing release notes from `CHANGELOG.md`.
 
 ## [0.4.3] - 2026-12-26

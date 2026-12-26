@@ -15,16 +15,27 @@ fn main() {
         .parent()
         .expect("updater crate must live inside repo root")
         .join("Cargo.toml");
-    let min_rollback = std::fs::read_to_string(&root_cargo)
-        .ok()
-        .and_then(|text| {
-            text.lines().find_map(|line| {
-                let trimmed = line.trim();
-                let rest = trimmed.strip_prefix("min_rollback_version")?.trim();
-                let rest = rest.strip_prefix('=')?.trim();
-                let val = rest.trim_matches('"').trim();
-                (!val.is_empty()).then(|| val.to_string())
-            })
+    let cargo_text = std::fs::read_to_string(&root_cargo).unwrap_or_default();
+    let lock_rollback = cargo_text
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim();
+            let rest = trimmed.strip_prefix("lock_rollback")?.trim();
+            let rest = rest.strip_prefix('=')?.trim();
+            let val = rest.split('#').next()?.trim();
+            matches!(val, "true" | "false").then(|| val.to_string())
+        })
+        .unwrap_or_else(|| "false".to_string());
+    println!("cargo:rustc-env=NETRACKER_LOCK_ROLLBACK={}", lock_rollback);
+
+    let min_rollback = cargo_text
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim();
+            let rest = trimmed.strip_prefix("min_rollback_version")?.trim();
+            let rest = rest.strip_prefix('=')?.trim();
+            let val = rest.trim_matches('"').trim();
+            (!val.is_empty()).then(|| val.to_string())
         })
         .unwrap_or_else(|| "0.4.0".to_string());
     println!("cargo:rustc-env=NETRACKER_MIN_ROLLBACK_VERSION={}", min_rollback);

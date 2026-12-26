@@ -473,8 +473,7 @@ export component AppWindow inherits Window {
     in-out property <string> update-official-version: "";
     in-out property <bool> update-has-dual-choice: false;
     in-out property <bool> update-is-commit-refresh: false;
-    in-out property <bool> update-rollback-blocked: false;
-    in-out property <string> update-rollback-lock-version: "";
+    in-out property <bool> is-prerelease-build: false;
     in-out property <bool> update-is-one-way: false;
     in-out property <string> update-one-way-lock-version: "";
     in-out property <int> update-channel-tab: 0; // 0=Official, 1=Pre-release
@@ -2743,6 +2742,25 @@ export component AppWindow inherits Window {
                                             }
                                         }
 
+                                        if update-status == 7 && is-prerelease-build && update-official-version == "": HorizontalLayout {
+                                            spacing: 10px;
+                                            Text {
+                                                text: update-is-commit-refresh ? (update-latest-version + " (new build)") : (update-latest-version + " (new)");
+                                                color: dark-mode ? #E5B55C : #9A6700;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                            ActionButton {
+                                                label: "Install";
+                                                bg-color: c-surface;
+                                                bg-hover: c-raised;
+                                                border-clr: c-line;
+                                                text-clr: c-text;
+                                                clicked => { root.install-prerelease(); }
+                                            }
+                                        }
+
                                         if update-status == 4: HorizontalLayout {
                                             spacing: 8px;
                                             Rectangle {
@@ -2797,8 +2815,8 @@ export component AppWindow inherits Window {
                                             clicked => { root.check-for-updates(); }
                                         }
 
-                                        // Segmented channel switcher when both channels have relevant info
-                                        if (update-status == 3 && update-has-dual-choice) || update-status == 7 || (update-status == 8 && update-official-version != ""): Rectangle {
+                                        // Segmented channel switcher when both channels have actionable info
+                                        if (update-status == 3 && update-has-dual-choice) || (update-status == 7 && (!is-prerelease-build || update-official-version != "")) || (update-status == 8 && update-official-version != ""): Rectangle {
                                             height: 30px;
                                             border-radius: 8px;
                                             background: c-bg;
@@ -2874,7 +2892,7 @@ export component AppWindow inherits Window {
                                     }
 
                                     // Unified channel detail panel
-                                    if (update-status == 3 && update-has-dual-choice) || update-status == 7 || (update-status == 8 && update-official-version != ""): Rectangle {
+                                    if (update-status == 3 && update-has-dual-choice) || (update-status == 7 && (!is-prerelease-build || update-official-version != "")) || (update-status == 8 && update-official-version != ""): Rectangle {
                                         border-radius: 10px;
                                         background: c-bg;
                                         border-width: 1px;
@@ -3002,7 +3020,7 @@ export component AppWindow inherits Window {
                                                             height: 6px;
                                                             y: (parent.height - self.height) / 2;
                                                             border-radius: 3px;
-                                                            background: update-rollback-blocked ? c-muted : c-green;
+                                                            background: c-green;
                                                         }
                                                         Text {
                                                             text: update-official-version;
@@ -3013,15 +3031,12 @@ export component AppWindow inherits Window {
                                                         }
                                                     }
                                                     Text {
-                                                        text: update-rollback-blocked
-                                                            ? ("Rollback locked — data format changed in " + update-rollback-lock-version)
-                                                            : "Switch back to the latest stable release";
+                                                        text: "Switch back to the latest stable release";
                                                         color: c-muted;
                                                         font-size: 11px;
-                                                        wrap: word-wrap;
                                                     }
                                                 }
-                                                if !update-rollback-blocked: ActionButton {
+                                                ActionButton {
                                                     horizontal-stretch: 0;
                                                     label: "Switch";
                                                     bg-color: c-surface;
@@ -3030,14 +3045,6 @@ export component AppWindow inherits Window {
                                                     text-clr: c-text;
                                                     y: (parent.height - self.height) / 2;
                                                     clicked => { root.install-rollback(); }
-                                                }
-                                                if update-rollback-blocked: Text {
-                                                    horizontal-stretch: 0;
-                                                    text: "Locked";
-                                                    color: c-muted;
-                                                    font-size: 11px;
-                                                    font-weight: 600;
-                                                    vertical-alignment: center;
                                                 }
                                             }
 
