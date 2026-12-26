@@ -580,7 +580,7 @@ jobs:
           fi
 
           git pull --rebase origin "${GITHUB_REF_NAME}" || true
-          sed -i "1s|^# NeTracker.*|# NeTracker \`${LATEST_TAG}\`|" README.md
+          sed -i "0,/^# NeTracker/s|^# NeTracker.*|# NeTracker \`${LATEST_TAG}\`|" README.md
 
           if ! git diff --quiet README.md; then
             git config user.name "github-actions[bot]"

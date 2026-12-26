@@ -1008,9 +1008,12 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.config.close_to_tray && s.tray_available
                 };
                 if hide {
+                    st.borrow_mut().window_visible = false;
                     let _ = ui.hide();
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
+                quit_app(&ui, &st);
+                return slint::CloseRequestResponse::HideWindow;
             }
             let _ = slint::quit_event_loop();
             slint::CloseRequestResponse::HideWindow

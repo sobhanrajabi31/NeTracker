@@ -2,6 +2,11 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-23
+
+- **Windows ghost tray icon fix (`Cargo.toml`, `src/tray.rs`, `src/main.rs`):** Upgrade `tray-icon` `0.19 -> 0.29` (`default-features = false`) so `Shell_NotifyIconW(NIM_DELETE)` sets a valid `NOTIFYICONDATAW.cbSize` on exit instead of failing silently, remove redundant `set_visible(false)` before drop, poll built-in `MenuEvent`/`TrayIconEvent` receivers directly, and route `on_close_requested` (Alt+F4 / taskbar close) through `quit_app()`.
+- **README preview banner (`README.md`, `assets/preview.jpg`, `.github/workflows/`):** Add light/dark UI preview image at the top of `README.md` and switch CI version-sync `sed` from line `1` to the first `^# NeTracker` heading.
+
 ## [0.4.1] - 2026-12-23
 
 - **Compact update modal (`ui/app.slint`, `src/updater.rs`, `src/main.rs`):** Shrink and center the startup update modal (`min(320px, root.width - 48px)`) and replace the inline release notes dump with a clickable `View release notes on GitHub ↗` link.

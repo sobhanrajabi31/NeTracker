@@ -1,4 +1,3 @@
-use std::sync::mpsc::{self, Receiver};
 #[cfg(not(target_os = "windows"))]
 use std::time::{Duration, Instant};
 
@@ -21,7 +20,8 @@ mod imp {
 
     pub struct TrayController {
         tray: Option<TrayIcon>,
-        rx: Receiver<TrayAction>,
+        #[cfg(target_os = "macos")]
+        last_click: std::cell::Cell<Option<Instant>>,
     }
 
     fn load_icon() -> Result<Icon, String> {
@@ -63,29 +63,35 @@ mod imp {
 
             let tray = builder.build().map_err(|e| e.to_string())?;
 
-            let (tx, rx) = mpsc::channel();
-            let tx_menu = tx.clone();
-            MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-                let action = match event.id().0.as_str() {
-                    "open" => Some(TrayAction::Open),
-                    "quit" => Some(TrayAction::Quit),
-                    _ => None,
-                };
-                if let Some(a) = action {
-                    let _ = tx_menu.send(a);
+            Ok(Self {
+                tray: Some(tray),
+                #[cfg(target_os = "macos")]
+                last_click: std::cell::Cell::new(None),
+            })
+        }
+
+        pub fn shutdown(&mut self) {
+            if let Some(tray) = self.tray.take() {
+                drop(tray);
+            }
+        }
+
+        pub fn poll(&self) -> Vec<TrayAction> {
+            let mut actions = Vec::new();
+            while let Ok(event) = MenuEvent::receiver().try_recv() {
+                match event.id().0.as_str() {
+                    "open" => actions.push(TrayAction::Open),
+                    "quit" => actions.push(TrayAction::Quit),
+                    _ => {}
                 }
-            }));
-
-            #[cfg(target_os = "macos")]
-            let last_click = std::sync::Mutex::new(None::<Instant>);
-
-            TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            }
+            while let Ok(event) = TrayIconEvent::receiver().try_recv() {
                 match event {
                     TrayIconEvent::DoubleClick {
                         button: MouseButton::Left,
                         ..
                     } => {
-                        let _ = tx.send(TrayAction::Open);
+                        actions.push(TrayAction::Open);
                     }
                     #[cfg(target_os = "macos")]
                     TrayIconEvent::Click {
@@ -93,41 +99,20 @@ mod imp {
                         button_state: tray_icon::MouseButtonState::Up,
                         ..
                     } => {
-                        if let Ok(mut guard) = last_click.lock() {
-                            let now = Instant::now();
-                            if let Some(prev) = *guard {
-                                if now.duration_since(prev)
-                                    <= Duration::from_millis(DOUBLE_CLICK_MS)
-                                {
-                                    *guard = None;
-                                    let _ = tx.send(TrayAction::Open);
-                                    return;
-                                }
+                        let now = Instant::now();
+                        if let Some(prev) = self.last_click.get() {
+                            if now.duration_since(prev)
+                                <= Duration::from_millis(DOUBLE_CLICK_MS)
+                            {
+                                self.last_click.set(None);
+                                actions.push(TrayAction::Open);
+                                continue;
                             }
-                            *guard = Some(now);
                         }
+                        self.last_click.set(Some(now));
                     }
                     _ => {}
                 }
-            }));
-
-            Ok(Self {
-                tray: Some(tray),
-                rx,
-            })
-        }
-
-        pub fn shutdown(&mut self) {
-            if let Some(tray) = self.tray.take() {
-                let _ = tray.set_visible(false);
-                drop(tray);
-            }
-        }
-
-        pub fn poll(&self) -> Vec<TrayAction> {
-            let mut actions = Vec::new();
-            while let Ok(action) = self.rx.try_recv() {
-                actions.push(action);
             }
             actions
         }
@@ -144,7 +129,7 @@ mod imp {
 mod imp {
     use super::*;
     use ksni::{self, Icon, MenuItem, Tray, TrayService};
-    use std::sync::mpsc::Sender;
+    use std::sync::mpsc::{self, Receiver, Sender};
 
     struct NeTrackerTray {
         tx: Sender<TrayAction>,
