@@ -6,6 +6,7 @@ All notable changes to NeTracker follow [Semantic Versioning](https://semver.org
 
 - **Data-compatibility rollback lock (`Cargo.toml`, `build.rs`, `updater/build.rs`, `src/updater.rs`, `updater/src/main.rs`, `src/main.rs`, `ui/app.slint`):** Compile `lock_rollback` (`bool`) and `min_rollback_version` (`0.4.0` baseline for `focus_profiles`) directly into both binaries with zero disk `.txt` files, enforce release `Rollback-Lock` metadata, silently omit all rollback UI/CLI options when locked, and warn before one-way upgrades.
 - **Range pre-release cleanup (`.github/workflows/build.yml`, `.github/workflows/sync-release-notes.yml`, `README.md`):** On official release publish, delete every pre-release and tag in `(prev_official, target_official]` instead of only matching `v<version>-*`, and preserve `Rollback-Lock` metadata when syncing release notes from `CHANGELOG.md`.
+- **Hardened IPC, caching, and download limits (`src/single_instance.rs`, `src/updater.rs`, `updater/src/main.rs`, `src/main.rs`, `Cargo.toml`, `build.rs`, `updater/build.rs`):** Replace the fixed loopback TCP port with a per-user Windows Named Pipe (`SY`/`BA`/`IU` SDDL) and `0600` Unix Domain Socket (`MSG_SHOW`, `MSG_PING`/`MSG_PONG`, `MSG_EXIT_FOR_UPDATE`), add `ETag`/`If-None-Match` (`304`) caching in `releases-cache.json` with a 30-minute startup cooldown and clear `403`/`429` rate-limit errors, fall back to `GET /releases/latest` when 30 releases contain no official release, and make `max_asset_mb` configurable (`10..=2048`, default `100`) at build time.
 
 ## [0.4.3] - 2026-12-26
 

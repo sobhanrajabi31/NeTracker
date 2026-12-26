@@ -7,6 +7,8 @@ members = [".", "updater"]
 # in a way older versions cannot safely read. Compiled directly into both binaries.
 lock_rollback = false
 min_rollback_version = "0.4.0"
+# Maximum downloadable release asset size in MB (clamped to 10..=2048 at build time).
+max_asset_mb = 100
 
 [package]
 name = "netracker"

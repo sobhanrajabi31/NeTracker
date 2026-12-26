@@ -11,6 +11,8 @@ use std::{
 
 const API_RELEASES_URL: &str =
     "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases?per_page=30";
+const API_LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases/latest";
 const ALLOWED_HOSTS: &[&str] = &[
     "api.github.com",
     "github.com",
@@ -18,8 +20,26 @@ const ALLOWED_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024; // 1 MB
-const MAX_ASSET_BYTES: u64 = 100 * 1024 * 1024; // 100 MB
+const STARTUP_CACHE_TTL_SECS: u64 = 1800; // 30 minutes
 const STREAM_BUF_SIZE: usize = 64 * 1024; // 64 KB
+
+fn max_asset_mb() -> u64 {
+    env!("NETRACKER_MAX_ASSET_MB")
+        .parse::<u64>()
+        .unwrap_or(100)
+        .clamp(10, 2048)
+}
+
+fn max_asset_bytes() -> u64 {
+    max_asset_mb() * 1024 * 1024
+}
+
+fn unix_secs_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
@@ -368,40 +388,114 @@ fn extract_release_info(item: &serde_json::Value, is_prerelease: bool) -> Option
     })
 }
 
-pub fn check_for_updates(tx: Sender<UpdateEvent>) {
+pub fn check_for_updates(tx: Sender<UpdateEvent>, is_startup: bool) {
     let _ = tx.send(UpdateEvent::Checking);
     if let Err(err) = validate_https_url(API_RELEASES_URL) {
         let _ = tx.send(UpdateEvent::Error(err));
         return;
     }
 
+    let cache_path = storage::directory()
+        .ok()
+        .map(|d| d.join("releases-cache.json"));
+    let cached: Option<serde_json::Value> = cache_path
+        .as_ref()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let cached_etag = cached
+        .as_ref()
+        .and_then(|c| c.get("etag").and_then(|v| v.as_str()))
+        .map(|s| s.to_string());
+    let cached_body = cached
+        .as_ref()
+        .and_then(|c| c.get("body").and_then(|v| v.as_str()))
+        .map(|s| s.to_string());
+    let cached_fetched_at = cached
+        .as_ref()
+        .and_then(|c| c.get("fetched_at").and_then(|v| v.as_u64()))
+        .unwrap_or(0);
+
     let agent = build_agent();
     let ua = format!("NeTracker/{}", env!("CARGO_PKG_VERSION"));
-    let resp = match agent
-        .get(API_RELEASES_URL)
-        .set("User-Agent", &ua)
-        .set("Accept", "application/vnd.github+json")
-        .call()
+    let now = unix_secs_now();
+
+    let raw_body = if is_startup
+        && cached_body.is_some()
+        && now.saturating_sub(cached_fetched_at) < STARTUP_CACHE_TTL_SECS
     {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = tx.send(UpdateEvent::Error(format!("Update check failed: {}", e)));
-            return;
+        cached_body.unwrap_or_default()
+    } else {
+        let mut req = agent
+            .get(API_RELEASES_URL)
+            .set("User-Agent", &ua)
+            .set("Accept", "application/vnd.github+json");
+        if let Some(ref etag) = cached_etag {
+            if cached_body.is_some() {
+                req = req.set("If-None-Match", etag);
+            }
+        }
+
+        match req.call() {
+            Ok(resp) if resp.status() == 304 => {
+                let Some(body) = cached_body else {
+                    let _ = tx.send(UpdateEvent::Error(
+                        "GitHub returned 304 without cached release data.".into(),
+                    ));
+                    return;
+                };
+                if let Some(ref p) = cache_path {
+                    let cache_obj = serde_json::json!({
+                        "etag": cached_etag,
+                        "fetched_at": now,
+                        "body": body,
+                    });
+                    if let Ok(json_str) = serde_json::to_string(&cache_obj) {
+                        let _ = fs::write(p, json_str);
+                    }
+                }
+                body
+            }
+            Ok(resp) => {
+                let new_etag = resp.header("ETag").map(|s| s.to_string());
+                let mut body = String::new();
+                if let Err(e) = resp
+                    .into_reader()
+                    .take(MAX_CHECKSUMS_BYTES)
+                    .read_to_string(&mut body)
+                {
+                    let _ = tx.send(UpdateEvent::Error(format!(
+                        "Failed to read release data: {}",
+                        e
+                    )));
+                    return;
+                }
+                if let Some(ref p) = cache_path {
+                    let cache_obj = serde_json::json!({
+                        "etag": new_etag,
+                        "fetched_at": now,
+                        "body": body,
+                    });
+                    if let Ok(json_str) = serde_json::to_string(&cache_obj) {
+                        let _ = fs::write(p, json_str);
+                    }
+                }
+                body
+            }
+            Err(ureq::Error::Status(403, resp)) | Err(ureq::Error::Status(429, resp)) => {
+                let msg = if resp.header("X-RateLimit-Remaining") == Some("0") {
+                    "GitHub API rate limit reached. Please try again later."
+                } else {
+                    "GitHub API access denied or rate limited. Please try again later."
+                };
+                let _ = tx.send(UpdateEvent::Error(msg.into()));
+                return;
+            }
+            Err(e) => {
+                let _ = tx.send(UpdateEvent::Error(format!("Update check failed: {}", e)));
+                return;
+            }
         }
     };
-
-    let mut raw_body = String::new();
-    if let Err(e) = resp
-        .into_reader()
-        .take(MAX_CHECKSUMS_BYTES)
-        .read_to_string(&mut raw_body)
-    {
-        let _ = tx.send(UpdateEvent::Error(format!(
-            "Failed to read release data: {}",
-            e
-        )));
-        return;
-    }
 
     let list: Vec<serde_json::Value> = match serde_json::from_str(&raw_body) {
         Ok(v) => v,
@@ -443,6 +537,36 @@ pub fn check_for_updates(tx: Sender<UpdateEvent>) {
             .unwrap_or(true)
         {
             latest_official = Some((ver, info));
+        }
+    }
+
+    // Fallback: if 30 releases were all pre-releases, query /releases/latest directly.
+    if latest_official.is_none() && validate_https_url(API_LATEST_RELEASE_URL).is_ok() {
+        if let Ok(resp) = agent
+            .get(API_LATEST_RELEASE_URL)
+            .set("User-Agent", &ua)
+            .set("Accept", "application/vnd.github+json")
+            .call()
+        {
+            let mut body = String::new();
+            if resp
+                .into_reader()
+                .take(MAX_CHECKSUMS_BYTES)
+                .read_to_string(&mut body)
+                .is_ok()
+            {
+                if let Ok(item) = serde_json::from_str::<serde_json::Value>(&body) {
+                    if !item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        if let Some(tag) = item.get("tag_name").and_then(|v| v.as_str()) {
+                            if let Some(ver) = parse_semver(tag) {
+                                if let Some(info) = extract_release_info(&item, false) {
+                                    latest_official = Some((ver, info));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -545,8 +669,8 @@ fn download_verified_file(
         .header("Content-Length")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    if content_len > MAX_ASSET_BYTES {
-        return Err("Update file exceeds size limit.".into());
+    if content_len > max_asset_bytes() {
+        return Err(format!("Update file exceeds {} MB size limit.", max_asset_mb()));
     }
 
     let mut reader = resp.into_reader();
@@ -564,9 +688,9 @@ fn download_verified_file(
             break;
         }
         downloaded = downloaded.saturating_add(n as u64);
-        if downloaded > MAX_ASSET_BYTES {
+        if downloaded > max_asset_bytes() {
             let _ = fs::remove_file(dest);
-            return Err("Update file exceeds size limit.".into());
+            return Err(format!("Update file exceeds {} MB size limit.", max_asset_mb()));
         }
         file.write_all(&buf[..n])
             .map_err(|e| format!("Write error: {}", e))?;

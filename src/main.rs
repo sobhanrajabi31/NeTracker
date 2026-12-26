@@ -546,7 +546,7 @@ fn spawn_update_check(state: &mut UiState, is_startup: bool) {
     let (tx, rx) = mpsc::channel();
     state.update_rx = Some(rx);
     state.is_startup_check = is_startup;
-    std::thread::spawn(move || updater::check_for_updates(tx));
+    std::thread::spawn(move || updater::check_for_updates(tx, is_startup));
 }
 
 fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {

@@ -2,16 +2,16 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
-    net::TcpStream,
     path::{Path, PathBuf},
     process::Command,
     thread,
     time::{Duration, Instant},
 };
 
-const LOOPBACK_ADDR: &str = "127.0.0.1:47391";
 const API_RELEASES_URL: &str =
     "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases?per_page=30";
+const API_LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/sobhanrajabi31/NeTracker/releases/latest";
 const ALLOWED_HOSTS: &[&str] = &[
     "api.github.com",
     "github.com",
@@ -19,8 +19,29 @@ const ALLOWED_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024;
-const MAX_ASSET_BYTES: u64 = 100 * 1024 * 1024;
 const STREAM_BUF_SIZE: usize = 64 * 1024;
+
+fn max_asset_mb() -> u64 {
+    env!("NETRACKER_MAX_ASSET_MB")
+        .parse::<u64>()
+        .unwrap_or(100)
+        .clamp(10, 2048)
+}
+
+fn max_asset_bytes() -> u64 {
+    max_asset_mb() * 1024 * 1024
+}
+
+fn user_hash_hex() -> String {
+    let user = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_else(|_| "default".to_string());
+    let mut hasher = Sha256::new();
+    hasher.update(user.as_bytes());
+    let digest = hasher.finalize();
+    digest[..4].iter().map(|b| format!("{:02x}", b)).collect()
+}
 
 // ANSI colors matching NeTracker's palette
 const C_RESET: &str = "\x1b[0m";
@@ -131,26 +152,115 @@ fn verify_file_sha256(path: &Path, expected: &str) -> bool {
     constant_time_eq(actual.as_bytes(), expected.as_bytes())
 }
 
-fn request_graceful_exit(token: &str) {
-    let Ok(addr) = LOOPBACK_ADDR.parse() else {
-        return;
+#[cfg(unix)]
+fn ipc_exchange(msg: &[u8], expected_prefix: &[u8]) -> bool {
+    use std::os::unix::net::UnixStream;
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| {
+            let tmp = std::env::temp_dir();
+            if tmp.is_dir() {
+                tmp
+            } else {
+                PathBuf::from("/tmp")
+            }
+        });
+    let path = base.join(format!("netracker-{}.sock", user_hash_hex()));
+    let Ok(mut stream) = UnixStream::connect(path) else {
+        return false;
     };
-    if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-        let msg = format!("NETRACKER_EXIT_FOR_UPDATE {}\n", token);
-        let _ = stream.write_all(msg.as_bytes());
-        let mut buf = [0u8; 32];
-        let _ = stream.read(&mut buf);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    if stream.write_all(msg).is_err() {
+        return false;
     }
+    let mut buf = [0u8; 32];
+    matches!(stream.read(&mut buf), Ok(n) if buf[..n].starts_with(expected_prefix))
 }
 
-fn is_port_open() -> bool {
-    LOOPBACK_ADDR
-        .parse()
-        .ok()
-        .and_then(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(120)).ok())
-        .is_some()
+#[cfg(windows)]
+fn ipc_exchange(msg: &[u8], expected_prefix: &[u8]) -> bool {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    type Handle = *mut c_void;
+    const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const OPEN_EXISTING: u32 = 3;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *mut c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: Handle,
+        ) -> Handle;
+        fn ReadFile(
+            h_file: Handle,
+            lp_buffer: *mut u8,
+            n_number_of_bytes_to_read: u32,
+            lp_number_of_bytes_read: *mut u32,
+            lp_overlapped: *mut c_void,
+        ) -> i32;
+        fn WriteFile(
+            h_file: Handle,
+            lp_buffer: *const u8,
+            n_number_of_bytes_to_write: u32,
+            lp_number_of_bytes_written: *mut u32,
+            lp_overlapped: *mut c_void,
+        ) -> i32;
+        fn CloseHandle(h_object: Handle) -> i32;
+    }
+
+    let name = format!(r"\\.\pipe\NeTracker.IPC.{}", user_hash_hex());
+    let wname: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let h = unsafe {
+        CreateFileW(
+            wname.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            ptr::null_mut(),
+            OPEN_EXISTING,
+            0,
+            ptr::null_mut(),
+        )
+    };
+    if h == INVALID_HANDLE_VALUE || h.is_null() {
+        return false;
+    }
+    let mut written = 0u32;
+    let ok_w = unsafe {
+        WriteFile(h, msg.as_ptr(), msg.len() as u32, &mut written, ptr::null_mut()) != 0
+    };
+    let mut ok = false;
+    if ok_w {
+        let mut buf = [0u8; 32];
+        let mut read = 0u32;
+        if unsafe {
+            ReadFile(h, buf.as_mut_ptr(), buf.len() as u32, &mut read, ptr::null_mut()) != 0
+        } {
+            ok = buf[..read as usize].starts_with(expected_prefix);
+        }
+    }
+    unsafe {
+        CloseHandle(h);
+    }
+    ok
+}
+
+fn request_graceful_exit(token: &str) {
+    let msg = format!("NETRACKER_EXIT_FOR_UPDATE {}\n", token);
+    let _ = ipc_exchange(msg.as_bytes(), b"NETRACKER_BYE\n");
+}
+
+fn is_app_running() -> bool {
+    ipc_exchange(b"NETRACKER_PING\n", b"NETRACKER_PONG\n")
 }
 
 #[cfg(unix)]
@@ -158,16 +268,16 @@ fn wait_for_exit(pid: u32) {
     let start = Instant::now();
     let timeout = Duration::from_secs(15);
     while start.elapsed() < timeout {
-        let port_open = is_port_open();
+        let running = is_app_running();
         #[cfg(target_os = "linux")]
         let proc_alive = pid != 0 && Path::new(&format!("/proc/{}", pid)).exists();
         #[cfg(not(target_os = "linux"))]
         let proc_alive = {
             let _ = pid;
-            port_open
+            running
         };
 
-        if !port_open && !proc_alive {
+        if !running && !proc_alive {
             break;
         }
         thread::sleep(Duration::from_millis(150));
@@ -964,18 +1074,56 @@ fn run_interactive() -> Result<(), String> {
         .redirects(5)
         .build();
 
-    let resp = agent
+    let cache_path = data_dir.join("releases-cache.json");
+    let cached: Option<serde_json::Value> = fs::read_to_string(&cache_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let cached_etag = cached
+        .as_ref()
+        .and_then(|c| c.get("etag").and_then(|v| v.as_str()))
+        .map(|s| s.to_string());
+    let cached_body = cached
+        .as_ref()
+        .and_then(|c| c.get("body").and_then(|v| v.as_str()))
+        .map(|s| s.to_string());
+
+    let mut req = agent
         .get(API_RELEASES_URL)
         .set("User-Agent", "NeTracker-Updater")
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| format!("Failed to reach GitHub: {}", e))?;
+        .set("Accept", "application/vnd.github+json");
+    if let Some(ref etag) = cached_etag {
+        if cached_body.is_some() {
+            req = req.set("If-None-Match", etag);
+        }
+    }
 
-    let mut raw_body = String::new();
-    resp.into_reader()
-        .take(MAX_CHECKSUMS_BYTES)
-        .read_to_string(&mut raw_body)
-        .map_err(|e| format!("Failed to read release response: {}", e))?;
+    let raw_body = match req.call() {
+        Ok(resp) if resp.status() == 304 => cached_body
+            .ok_or_else(|| "GitHub returned 304 without cached release data.".to_string())?,
+        Ok(resp) => {
+            let new_etag = resp.header("ETag").map(|s| s.to_string());
+            let mut body = String::new();
+            resp.into_reader()
+                .take(MAX_CHECKSUMS_BYTES)
+                .read_to_string(&mut body)
+                .map_err(|e| format!("Failed to read release response: {}", e))?;
+            let cache_obj = serde_json::json!({
+                "etag": new_etag,
+                "body": body,
+            });
+            if let Ok(json_str) = serde_json::to_string(&cache_obj) {
+                let _ = fs::write(&cache_path, json_str);
+            }
+            body
+        }
+        Err(ureq::Error::Status(403, resp)) | Err(ureq::Error::Status(429, resp)) => {
+            if resp.header("X-RateLimit-Remaining") == Some("0") {
+                return Err("GitHub API rate limit reached. Please try again later.".into());
+            }
+            return Err("GitHub API access denied or rate limited. Please try again later.".into());
+        }
+        Err(e) => return Err(format!("Failed to reach GitHub: {}", e)),
+    };
 
     let list: Vec<serde_json::Value> =
         serde_json::from_str(&raw_body).map_err(|e| format!("Invalid release JSON: {}", e))?;
@@ -1008,6 +1156,34 @@ fn run_interactive() -> Result<(), String> {
             .unwrap_or(true)
         {
             latest_official = Some((ver, choice));
+        }
+    }
+
+    // Fallback: if 30 releases were all pre-releases, query /releases/latest directly.
+    if latest_official.is_none() && validate_https_url(API_LATEST_RELEASE_URL).is_ok() {
+        if let Ok(resp) = agent
+            .get(API_LATEST_RELEASE_URL)
+            .set("User-Agent", "NeTracker-Updater")
+            .set("Accept", "application/vnd.github+json")
+            .call()
+        {
+            let mut body = String::new();
+            if resp
+                .into_reader()
+                .take(MAX_CHECKSUMS_BYTES)
+                .read_to_string(&mut body)
+                .is_ok()
+            {
+                if let Ok(item) = serde_json::from_str::<serde_json::Value>(&body) {
+                    if !item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        if let Some(choice) = extract_release_choice(&item) {
+                            if let Some(ver) = parse_semver(&choice.tag) {
+                                latest_official = Some((ver, choice));
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1215,8 +1391,8 @@ fn run_interactive() -> Result<(), String> {
         .header("Content-Length")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    if content_len > MAX_ASSET_BYTES {
-        return Err("Update archive exceeds 100 MB safety limit.".into());
+    if content_len > max_asset_bytes() {
+        return Err(format!("Update archive exceeds {} MB safety limit.", max_asset_mb()));
     }
 
     let staged_path = staging_dir.join(&want_asset);
@@ -1235,8 +1411,8 @@ fn run_interactive() -> Result<(), String> {
             break;
         }
         downloaded = downloaded.saturating_add(n as u64);
-        if downloaded > MAX_ASSET_BYTES {
-            return Err("Update archive exceeds 100 MB safety limit.".into());
+        if downloaded > max_asset_bytes() {
+            return Err(format!("Update archive exceeds {} MB safety limit.", max_asset_mb()));
         }
         out.write_all(&buf[..n])
             .map_err(|e| format!("Write error: {}", e))?;
@@ -1265,11 +1441,11 @@ fn run_interactive() -> Result<(), String> {
 
     println!();
     println!("{C_BLUE}[4/4]{C_RESET} Installing update...");
-    if is_port_open() {
+    if is_app_running() {
         println!(
             "  {C_YELLOW}!{C_RESET} NeTracker is running — please close it to continue..."
         );
-        while is_port_open() {
+        while is_app_running() {
             thread::sleep(Duration::from_millis(300));
         }
     }

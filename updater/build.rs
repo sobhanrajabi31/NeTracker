@@ -39,6 +39,19 @@ fn main() {
         })
         .unwrap_or_else(|| "0.4.0".to_string());
     println!("cargo:rustc-env=NETRACKER_MIN_ROLLBACK_VERSION={}", min_rollback);
+
+    let max_asset_mb = cargo_text
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim();
+            let rest = trimmed.strip_prefix("max_asset_mb")?.trim();
+            let rest = rest.strip_prefix('=')?.trim();
+            let val = rest.split('#').next()?.trim();
+            val.parse::<u64>().ok()
+        })
+        .unwrap_or(100)
+        .clamp(10, 2048);
+    println!("cargo:rustc-env=NETRACKER_MAX_ASSET_MB={}", max_asset_mb);
     println!("cargo:rerun-if-changed={}", root_cargo.display());
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
