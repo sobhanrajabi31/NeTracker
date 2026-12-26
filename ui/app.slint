@@ -2567,18 +2567,23 @@ export component AppWindow inherits Window {
                 }
 
                 // ===================== TAB 4: ABOUT =====================
-                if active-tab == 4: Flickable {
+                if active-tab == 4: Rectangle {
                     width: parent.width;
                     height: parent.height;
-                    content-height: about-layout.preferred-height;
+                    clip: true;
 
-                    about-layout := VerticalLayout {
+                    about-flick := Flickable {
                         width: parent.width;
-                        padding-left: compact ? 18px : 32px;
-                        padding-right: compact ? 18px : 32px;
-                        padding-top: compact ? 18px : 26px;
-                        padding-bottom: 28px;
-                        spacing: 16px;
+                        height: parent.height;
+                        content-height: about-layout.preferred-height;
+
+                        about-layout := VerticalLayout {
+                            width: parent.width;
+                            padding-left: compact ? 18px : 32px;
+                            padding-right: compact ? 20px : 32px;
+                            padding-top: compact ? 18px : 26px;
+                            padding-bottom: 28px;
+                            spacing: 16px;
 
                         Text {
                             text: "About";
@@ -2868,16 +2873,12 @@ export component AppWindow inherits Window {
                                         border-width: 1px;
                                         border-color: c-line;
 
-                                        HorizontalLayout {
+                                        VerticalLayout {
                                             padding: 12px;
-                                            spacing: 12px;
-                                            alignment: space-between;
 
                                             // Official tab content
                                             if update-channel-tab == 0 && update-status == 3: HorizontalLayout {
-                                                horizontal-stretch: 1;
                                                 spacing: 12px;
-                                                alignment: space-between;
                                                 VerticalLayout {
                                                     horizontal-stretch: 1;
                                                     min-width: 0px;
@@ -2927,6 +2928,7 @@ export component AppWindow inherits Window {
                                                     }
                                                 }
                                                 ActionButton {
+                                                    horizontal-stretch: 0;
                                                     label: "Install";
                                                     bg-color: c-green;
                                                     bg-hover: c-green;
@@ -2938,9 +2940,7 @@ export component AppWindow inherits Window {
                                             }
 
                                             if update-channel-tab == 0 && update-status == 7 && update-official-version == "": HorizontalLayout {
-                                                horizontal-stretch: 1;
                                                 spacing: 12px;
-                                                alignment: space-between;
                                                 VerticalLayout {
                                                     horizontal-stretch: 1;
                                                     min-width: 0px;
@@ -2970,6 +2970,7 @@ export component AppWindow inherits Window {
                                                     }
                                                 }
                                                 ActionButton {
+                                                    horizontal-stretch: 0;
                                                     label: "Check again";
                                                     bg-color: c-surface;
                                                     bg-hover: c-raised;
@@ -2981,9 +2982,7 @@ export component AppWindow inherits Window {
                                             }
 
                                             if update-channel-tab == 0 && (update-status == 7 || update-status == 8) && update-official-version != "": HorizontalLayout {
-                                                horizontal-stretch: 1;
                                                 spacing: 12px;
-                                                alignment: space-between;
                                                 VerticalLayout {
                                                     horizontal-stretch: 1;
                                                     min-width: 0px;
@@ -3013,6 +3012,7 @@ export component AppWindow inherits Window {
                                                     }
                                                 }
                                                 ActionButton {
+                                                    horizontal-stretch: 0;
                                                     label: "Switch";
                                                     bg-color: c-surface;
                                                     bg-hover: c-raised;
@@ -3025,9 +3025,7 @@ export component AppWindow inherits Window {
 
                                             // Pre-release tab content
                                             if update-channel-tab == 1 && update-status == 3 && update-has-dual-choice: HorizontalLayout {
-                                                horizontal-stretch: 1;
                                                 spacing: 12px;
-                                                alignment: space-between;
                                                 VerticalLayout {
                                                     horizontal-stretch: 1;
                                                     min-width: 0px;
@@ -3077,6 +3075,7 @@ export component AppWindow inherits Window {
                                                     }
                                                 }
                                                 ActionButton {
+                                                    horizontal-stretch: 0;
                                                     label: "Install";
                                                     bg-color: c-surface;
                                                     bg-hover: c-raised;
@@ -3088,9 +3087,7 @@ export component AppWindow inherits Window {
                                             }
 
                                             if update-channel-tab == 1 && update-status == 7: HorizontalLayout {
-                                                horizontal-stretch: 1;
                                                 spacing: 12px;
-                                                alignment: space-between;
                                                 VerticalLayout {
                                                     horizontal-stretch: 1;
                                                     min-width: 0px;
@@ -3140,6 +3137,7 @@ export component AppWindow inherits Window {
                                                     }
                                                 }
                                                 ActionButton {
+                                                    horizontal-stretch: 0;
                                                     label: "Install";
                                                     bg-color: c-surface;
                                                     bg-hover: c-raised;
@@ -3151,9 +3149,7 @@ export component AppWindow inherits Window {
                                             }
 
                                             if update-channel-tab == 1 && update-status == 8: HorizontalLayout {
-                                                horizontal-stretch: 1;
                                                 spacing: 12px;
-                                                alignment: space-between;
                                                 VerticalLayout {
                                                     horizontal-stretch: 1;
                                                     min-width: 0px;
@@ -3183,6 +3179,7 @@ export component AppWindow inherits Window {
                                                     }
                                                 }
                                                 ActionButton {
+                                                    horizontal-stretch: 0;
                                                     label: "Check again";
                                                     bg-color: c-surface;
                                                     bg-hover: c-raised;
@@ -3253,6 +3250,41 @@ export component AppWindow inherits Window {
                                         clicked => { root.open-data-folder(); }
                                     }
                                 }
+                            }
+                        }
+                    }
+                    }
+
+                    // Custom sleek vertical scrollbar for About
+                    if about-flick.content-height > about-flick.height: Rectangle {
+                        x: parent.width - 10px;
+                        y: 4px;
+                        width: 10px;
+                        height: parent.height - 8px;
+                        background: transparent;
+
+                        property <length> max-scroll: max(1px, about-flick.content-height - about-flick.height);
+                        property <length> thumb-h: max(28px, self.height * (about-flick.height / max(about-flick.content-height, 1px)));
+                        property <length> track-range: max(1px, self.height - thumb-h);
+
+                        Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: min(max((-about-flick.content-y / parent.max-scroll) * parent.track-range, 0px), parent.track-range);
+                            width: (about-sb-touch.has-hover || about-sb-touch.pressed) ? 6px : 4px;
+                            height: parent.thumb-h;
+                            border-radius: self.width / 2;
+                            background: about-sb-touch.pressed ? c-green : (about-sb-touch.has-hover ? c-muted : c-line);
+                            animate width { duration: 120ms; easing: ease-out; }
+                            animate background { duration: 140ms; easing: ease-out; }
+                        }
+
+                        about-sb-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            moved => {
+                                about-flick.content-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
+                            }
+                            clicked => {
+                                about-flick.content-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
                             }
                         }
                     }
