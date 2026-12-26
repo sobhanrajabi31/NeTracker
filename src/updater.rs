@@ -1456,6 +1456,7 @@ mod tests {
 
     #[test]
     fn ed25519_verification_and_compiled_key() {
+        use ring::signature::KeyPair;
         let compiled = decode_hex_32(env!("NETRACKER_UPDATER_PUBLIC_KEY"));
         assert!(compiled.is_some());
 
