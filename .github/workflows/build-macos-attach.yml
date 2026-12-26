@@ -224,8 +224,13 @@ jobs:
 
           gh release view "$TAG" --json body --jq '.body' > current_notes.md
           awk -v tag="$TAG" '
-            index($0, "`" tag "` · ") == 1 {
-              print "`" tag "` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive"
+            index($0, "`" tag "` ") == 1 {
+              if (match($0, /Rollback-Lock: `v[0-9]+\.[0-9]+\.[0-9]+`/)) {
+                lock = substr($0, RSTART, RLENGTH)
+                print "`" tag "` | Windows x64 | Linux x64 | macOS ARM64 | macOS Intel | Source Archive | " lock
+              } else {
+                print "`" tag "` | Windows x64 | Linux x64 | macOS ARM64 | macOS Intel | Source Archive"
+              }
               next
             }
             index($0, "macOS builds attach automatically") > 0 { next }

@@ -6,15 +6,15 @@
 
 A lightweight, privacy-first, real-time network monitor with gaming Focus Mode for Windows, macOS, and Linux
 
-`Rust` · `Cross-platform` · `Open Source` · `No Telemetry` · `No Background Services`
+`Rust` | `Cross-platform` | `Open Source` | `No Telemetry` | `No Background Services`
 
 ## Overview
 
-Windows services, updaters, and background apps often download or upload silently, spiking ping in online games and saturating bandwidth. NeTracker monitors per-application traffic locally with zero cloud sync, analytics, or persistent daemons — and adds Windows **Focus Mode** (WFP) to restrict internet access to your active game profile and shared **Always Allowed** apps. Built in pure Rust with native Slint `1.9` UI (no WebView2/WebKitGTK), it runs only while the app is open.
+Windows services, updaters, and background apps often download or upload silently, spiking ping in online games and saturating bandwidth. NeTracker monitors per-application traffic locally with zero cloud sync, analytics, or persistent daemons - and adds Windows **Focus Mode** (WFP) to restrict internet access to your active game profile and shared **Always Allowed** apps. Built in pure Rust with native Slint `1.9` UI (no WebView2/WebKitGTK), it runs only while the app is open.
 
 ## Features
 
-- **Gaming Focus Mode (Windows):** Block silent background apps via crash-safe kernel WFP sessions with per-game profiles, folder auto-scan, shared **Always Allowed** tier, and outbound QoS priority — see [Focus Mode](#focus-mode-windows).
+- **Gaming Focus Mode (Windows):** Block silent background apps via crash-safe kernel WFP sessions with per-game profiles, folder auto-scan, shared **Always Allowed** tier, and outbound QoS priority - see [Focus Mode](#focus-mode-windows).
 - Live per-application download/upload counters and smooth HiDPI 60s bandwidth chart with hover tooltip
 - Responsive 5-tab layout (`Overview`, `Applications`, `Focus`, `Settings`, `About`): sidebar on wide screens, bottom bar when narrow
 - Expandable per-application breakdown rows (down/up share, live rates, process name)
@@ -31,7 +31,7 @@ Windows services, updaters, and background apps often download or upload silentl
 
 - **Per-game profiles & folder scan:** Create, switch, and delete named profiles (with delete confirmation; one active at a time). Add a single `.exe` to the active profile, or scan a game/app folder to create a new profile named after the folder with every `.exe` inside ranked top-down by directory depth.
 - **Shared `Always Allowed` tier:** Keep apps like Discord or TeamSpeak connected across every profile without duplicating them. Every active profile app strictly outranks `Always Allowed`.
-- **Outbound QoS priority (`ActiveStore`) & limits:** Applies RAM-only DSCP tags (`46`/`40`/`34`/`30` for the active profile; `26`/`18`/`14`/`10` for `Always Allowed`) with zero speed throttling. DSCP only tags **outbound (upload)** packets — it can help streaming, voice, or uploads on Wi-Fi (WMM) and QoS-capable routers, does **not** affect inbound (download) traffic, and many ISPs ignore DSCP tags. Shaping inbound traffic requires a Microsoft-signed kernel driver (EV/WHQL), which adds significant cost and complexity outside the current scope (may be considered later).
+- **Outbound QoS priority (`ActiveStore`) & limits:** Applies RAM-only DSCP tags (`46`/`40`/`34`/`30` for the active profile; `26`/`18`/`14`/`10` for `Always Allowed`) with zero speed throttling. DSCP only tags **outbound (upload)** packets - it can help streaming, voice, or uploads on Wi-Fi (WMM) and QoS-capable routers, does **not** affect inbound (download) traffic, and many ISPs ignore DSCP tags. Shaping inbound traffic requires a Microsoft-signed kernel driver (EV/WHQL), which adds significant cost and complexity outside the current scope (may be considered later).
 - **Connection behavior & crash safety:** WFP blocks **new** connections only, so already-open downloads/TCP streams may continue until closed (close background apps before enabling for best results). Loopback, ICMPv4/ICMPv6 (Path MTU Discovery), DNS/DoT/DHCP, and `NT SERVICE\Dnscache` remain allowed while Windows Update stays blocked. `FWPM_SESSION_FLAG_DYNAMIC`, RAM-only `ActiveStore` policies, and ETW error `183` auto-recovery ensure network access and monitoring recover cleanly after exit or Task Manager kill.
 
 ## Platform Support
@@ -48,7 +48,7 @@ Download the latest archive for your platform from [Releases](https://github.com
 
 ### Windows
 
-Extract `NeTracker-Windows-x64.zip` and run `NeTracker.exe` — no installer or WebView2 required (`NeTracker-Updater.exe` is included in the same folder for automatic and standalone updates). If ETW monitoring is denied, right-click `NeTracker.exe` and choose **Run as administrator**.
+Extract `NeTracker-Windows-x64.zip` and run `NeTracker.exe` - no installer or WebView2 required (`NeTracker-Updater.exe` is included in the same folder for automatic and standalone updates). If ETW monitoring is denied, right-click `NeTracker.exe` and choose **Run as administrator**.
 
 ### Linux (Ubuntu / Debian)
 
@@ -102,7 +102,7 @@ On every push to `main`/`master` (or manual dispatch), `.github/workflows/build.
 
 1. Verifies the version from `Cargo.toml`.
 2. Builds 5 artifacts: `NeTracker-Windows-x64.zip`, `NeTracker-Linux-x64.tar.gz`, `NeTracker-macOS-ARM64.zip`, `NeTracker-macOS-Intel.zip`, and `NeTracker-Source.zip`.
-3. `main`/`master` publishes official `v<version>` releases; `fix/**`, `feat/**`, `hotfix/**`, and `stage/**` publish monotonic patch-bumped `v<version>-test` pre-releases (each test iteration bumps patch, e.g. `v0.4.5-test` → `v0.4.6-test`) with `SHA256SUMS.txt`, `Rollback-Lock: v<min_rollback_version>`, and extracted notes from [CHANGELOG.md](CHANGELOG.md). Publishing an official release deletes all pre-releases and tags in `(prev_official, target_official]`.
+3. `main`/`master` publishes official `v<version>` releases; `fix/**`, `feat/**`, `hotfix/**`, and `stage/**` publish monotonic patch-bumped `v<version>-test` pre-releases (each test iteration bumps patch, e.g. `v0.4.5-test` -> `v0.4.6-test`) with `SHA256SUMS.txt`, `Rollback-Lock: v<min_rollback_version>`, and extracted notes from [CHANGELOG.md](CHANGELOG.md). Publishing an official release deletes all pre-releases and tags in `(prev_official, target_official]`.
 4. `lock_rollback` and `min_rollback_version` in `Cargo.toml` are compiled into both binaries (no user-editable lock file) and published as `Rollback-Lock` metadata; when locked, rollback options are silently hidden in both GUI and `NeTracker-Updater`.
 5. Official (non-prerelease) releases auto-update the version badge in `README.md`, and `.github/workflows/sync-release-notes.yml` keeps release notes (preserving `Rollback-Lock`) and the README version synced. Every workflow run prunes previous completed Actions runs and artifacts while keeping only the latest run (`retention-days: 7`).
 

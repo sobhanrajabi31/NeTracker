@@ -19,7 +19,7 @@ All notable changes to NeTracker follow [Semantic Versioning](https://semver.org
 
 ## [0.4.1] - 2026-12-23
 
-- **Compact update modal (`ui/app.slint`, `src/updater.rs`, `src/main.rs`):** Shrink and center the startup update modal (`min(320px, root.width - 48px)`) and replace the inline release notes dump with a clickable `View release notes on GitHub ↗` link.
+- **Compact update modal (`ui/app.slint`, `src/updater.rs`, `src/main.rs`):** Shrink and center the startup update modal (`min(320px, root.width - 48px)`) and replace the inline release notes dump with a clickable `View release notes on GitHub` link.
 - **Ghost tray icon fix (`src/tray.rs`, `src/main.rs`):** Break the exit `Rc` timer cycle with `quit_app()`, call `TrayController::shutdown()` (`set_visible(false)` + explicit `drop` on Windows/macOS; `handle.shutdown()` on Linux) on every exit path, and gate macOS-only timer imports.
 - **Remove Speed units (`src/config.rs`, `src/main.rs`, `ui/app.slint`):** Remove `speed_unit` setting and `Bytes/s` / `Bits/s` toggle; display all speeds consistently in `Bytes/s`.
 
@@ -54,7 +54,7 @@ All notable changes to NeTracker follow [Semantic Versioning](https://semver.org
 
 - **Focus Mode (`native/focus_windows.cpp`, `src/focus.rs`, `build.rs`):** Windows-only dynamic WFP allowlist (`FWPM_SESSION_FLAG_DYNAMIC`) that blocks all outbound/inbound traffic except selected `.exe` files, loopback, DNS (`53`), and DHCP (`67`/`68`/`546`/`547`); crash-safe cleanup on close/exit.
 - **Multi-app priority ordering (`src/focus.rs`, `src/config.rs`):** Reorderable allowlist applying Windows QoS DSCP tiers (`46`/`34`/`26`/`18`/`10`) by rank (`#1` highest) and native `GetOpenFileNameW` `.exe` picker; persisted in `config.json`.
-- **Focus tab UI (`ui/app.slint`, `src/main.rs`):** Add `Focus` tab with `Windows only` badge, master toggle, status/error banners, rank/priority pills, `↑`/`↓` reorder controls, remove button, and custom scrollbar.
+- **Focus tab UI (`ui/app.slint`, `src/main.rs`):** Add `Focus` tab with `Windows only` badge, master toggle, status/error banners, rank/priority pills, up/down reorder controls, remove button, and custom scrollbar.
 
 ## [0.3.6] - 2026-12-20
 
