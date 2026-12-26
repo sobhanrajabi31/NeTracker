@@ -589,10 +589,12 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             ui.set_update_latest_version(format!("v{}", info.version).into());
                             ui.set_update_latest_tag(info.tag.clone().into());
                             ui.set_update_pre_version("".into());
+                            ui.set_update_pre_tag("".into());
+                            ui.set_update_commit_detail("".into());
                             ui.set_update_has_dual_choice(false);
-                            ui.set_update_modal_show_dual(false);
                             ui.set_update_is_commit_refresh(false);
                             ui.set_update_modal_is_prerelease(false);
+                            ui.set_update_channel_tab(0);
                             ui.set_update_status(3);
                             let mut s = st.borrow_mut();
                             let was_startup = s.is_startup_check;
@@ -616,20 +618,16 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             official,
                             prerelease,
                         } => {
-                            let show_dual = updater::is_current_prerelease()
-                                || st.borrow().config.include_prereleases;
-                            let key = if show_dual {
-                                format!("{}|{}", official.identity_key(), prerelease.identity_key())
-                            } else {
-                                official.identity_key()
-                            };
+                            let key = official.identity_key();
                             ui.set_update_latest_version(format!("v{}", official.version).into());
                             ui.set_update_latest_tag(official.tag.clone().into());
                             ui.set_update_pre_version(format!("v{}", prerelease.version).into());
+                            ui.set_update_pre_tag(prerelease.tag.clone().into());
+                            ui.set_update_commit_detail("".into());
                             ui.set_update_has_dual_choice(true);
-                            ui.set_update_modal_show_dual(show_dual);
                             ui.set_update_is_commit_refresh(false);
                             ui.set_update_modal_is_prerelease(false);
+                            ui.set_update_channel_tab(0);
                             ui.set_update_status(3);
                             let mut s = st.borrow_mut();
                             let was_startup = s.is_startup_check;
@@ -655,21 +653,27 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             official_rollback,
                         } => {
                             let key = prerelease.identity_key();
-                            let label = if same_version_commit {
+                            let commit_detail = if same_version_commit {
                                 let lsha = updater::current_git_sha();
                                 let lshort = &lsha[..lsha.len().min(7)];
                                 let rshort = prerelease.short_sha().unwrap_or("new");
-                                format!("v{} ({} → {})", prerelease.version, lshort, rshort)
+                                format!("{} → {}", lshort, rshort)
                             } else {
-                                format!("v{}", prerelease.version)
+                                String::new()
                             };
-                            ui.set_update_latest_version(label.into());
+                            ui.set_update_latest_version(format!("v{}", prerelease.version).into());
                             ui.set_update_latest_tag(prerelease.tag.clone().into());
                             ui.set_update_pre_version(format!("v{}", prerelease.version).into());
+                            ui.set_update_pre_tag(prerelease.tag.clone().into());
+                            ui.set_update_commit_detail(commit_detail.into());
                             ui.set_update_has_dual_choice(false);
-                            ui.set_update_modal_show_dual(false);
                             ui.set_update_is_commit_refresh(same_version_commit);
                             ui.set_update_modal_is_prerelease(true);
+                            ui.set_update_channel_tab(if updater::is_current_prerelease() {
+                                1
+                            } else {
+                                0
+                            });
                             if let Some(ref off) = official_rollback {
                                 ui.set_update_official_version(format!("v{}", off.version).into());
                             } else {
@@ -703,8 +707,9 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             s.available_release = None;
                             s.prerelease_release = None;
                             ui.set_update_has_dual_choice(false);
-                            ui.set_update_modal_show_dual(false);
                             ui.set_update_is_commit_refresh(false);
+                            ui.set_update_commit_detail("".into());
+                            ui.set_update_channel_tab(1);
                             if let Some(ref off) = official {
                                 ui.set_update_official_version(format!("v{}", off.version).into());
                             } else {
