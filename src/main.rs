@@ -48,7 +48,10 @@ struct UiState {
     window_visible: bool,
     update_rx: Option<mpsc::Receiver<updater::UpdateEvent>>,
     available_release: Option<updater::ReleaseInfo>,
+    prerelease_release: Option<updater::ReleaseInfo>,
     rollback_release: Option<updater::ReleaseInfo>,
+    last_install_release: Option<updater::ReleaseInfo>,
+    current_modal_update_id: String,
     is_startup_check: bool,
     pending_update_modal: bool,
     update_modal_dismissed: bool,
@@ -474,6 +477,7 @@ fn sync_settings_props(ui: &AppWindow, state: &UiState) {
     ui.set_start_with_system(state.config.start_with_system);
     ui.set_close_to_tray(state.config.close_to_tray);
     ui.set_start_minimized(state.config.start_minimized);
+    ui.set_include_prereleases(state.config.include_prereleases);
     ui.set_tray_available(state.tray_available);
     ui.set_is_linux(is_linux());
     ui.set_x11_available(x11_available());
@@ -514,7 +518,11 @@ fn show_and_focus(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
 
     let mut s = state_rc.borrow_mut();
     s.window_visible = true;
-    if s.pending_update_modal && !s.update_modal_dismissed && s.available_release.is_some() {
+    if s.pending_update_modal
+        && !s.update_modal_dismissed
+        && s.config.dismissed_update_id != s.current_modal_update_id
+        && s.available_release.is_some()
+    {
         s.pending_update_modal = false;
         ui.set_update_modal_open(true);
     }
@@ -577,15 +585,28 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             }
                         }
                         updater::UpdateEvent::OfficialAvailable(info) => {
+                            let key = info.identity_key();
                             ui.set_update_latest_version(format!("v{}", info.version).into());
+                            ui.set_update_latest_tag(info.tag.clone().into());
+                            ui.set_update_pre_version("".into());
+                            ui.set_update_pre_tag("".into());
+                            ui.set_update_commit_detail("".into());
+                            ui.set_update_has_dual_choice(false);
+                            ui.set_update_is_commit_refresh(false);
                             ui.set_update_modal_is_prerelease(false);
+                            ui.set_update_channel_tab(0);
                             ui.set_update_status(3);
                             let mut s = st.borrow_mut();
                             let was_startup = s.is_startup_check;
                             s.is_startup_check = false;
                             s.available_release = Some(info);
+                            s.prerelease_release = None;
                             s.rollback_release = None;
-                            if was_startup && !s.update_modal_dismissed {
+                            s.current_modal_update_id = key.clone();
+                            if was_startup
+                                && !s.update_modal_dismissed
+                                && s.config.dismissed_update_id != key
+                            {
                                 if s.window_visible {
                                     ui.set_update_modal_open(true);
                                 } else {
@@ -593,16 +614,86 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                                 }
                             }
                         }
-                        updater::UpdateEvent::PrereleaseAvailable(info) => {
-                            ui.set_update_latest_version(format!("v{}", info.version).into());
-                            ui.set_update_modal_is_prerelease(true);
-                            ui.set_update_status(7);
+                        updater::UpdateEvent::BothAvailable {
+                            official,
+                            prerelease,
+                        } => {
+                            let key = official.identity_key();
+                            ui.set_update_latest_version(format!("v{}", official.version).into());
+                            ui.set_update_latest_tag(official.tag.clone().into());
+                            ui.set_update_pre_version(format!("v{}", prerelease.version).into());
+                            ui.set_update_pre_tag(prerelease.tag.clone().into());
+                            ui.set_update_commit_detail("".into());
+                            ui.set_update_has_dual_choice(true);
+                            ui.set_update_is_commit_refresh(false);
+                            ui.set_update_modal_is_prerelease(false);
+                            ui.set_update_channel_tab(0);
+                            ui.set_update_status(3);
                             let mut s = st.borrow_mut();
                             let was_startup = s.is_startup_check;
                             s.is_startup_check = false;
-                            s.available_release = Some(info);
+                            s.available_release = Some(official);
+                            s.prerelease_release = Some(prerelease);
                             s.rollback_release = None;
-                            if was_startup && !s.update_modal_dismissed {
+                            s.current_modal_update_id = key.clone();
+                            if was_startup
+                                && !s.update_modal_dismissed
+                                && s.config.dismissed_update_id != key
+                            {
+                                if s.window_visible {
+                                    ui.set_update_modal_open(true);
+                                } else {
+                                    s.pending_update_modal = true;
+                                }
+                            }
+                        }
+                        updater::UpdateEvent::PrereleaseAvailable {
+                            prerelease,
+                            same_version_commit,
+                            official_rollback,
+                        } => {
+                            let key = prerelease.identity_key();
+                            let commit_detail = if same_version_commit {
+                                let lsha = updater::current_git_sha();
+                                let lshort = &lsha[..lsha.len().min(7)];
+                                let rshort = prerelease.short_sha().unwrap_or("new");
+                                format!("{} → {}", lshort, rshort)
+                            } else {
+                                String::new()
+                            };
+                            ui.set_update_latest_version(format!("v{}", prerelease.version).into());
+                            ui.set_update_latest_tag(prerelease.tag.clone().into());
+                            ui.set_update_pre_version(format!("v{}", prerelease.version).into());
+                            ui.set_update_pre_tag(prerelease.tag.clone().into());
+                            ui.set_update_commit_detail(commit_detail.into());
+                            ui.set_update_has_dual_choice(false);
+                            ui.set_update_is_commit_refresh(same_version_commit);
+                            ui.set_update_modal_is_prerelease(true);
+                            ui.set_update_channel_tab(if updater::is_current_prerelease() {
+                                1
+                            } else {
+                                0
+                            });
+                            if let Some(ref off) = official_rollback {
+                                ui.set_update_official_version(format!("v{}", off.version).into());
+                            } else {
+                                ui.set_update_official_version("".into());
+                            }
+                            ui.set_update_status(7);
+                            let mut s = st.borrow_mut();
+                            let was_startup = s.is_startup_check;
+                            let eligible_startup = updater::is_current_prerelease()
+                                || s.config.include_prereleases;
+                            s.is_startup_check = false;
+                            s.available_release = Some(prerelease.clone());
+                            s.prerelease_release = Some(prerelease);
+                            s.rollback_release = official_rollback;
+                            s.current_modal_update_id = key.clone();
+                            if was_startup
+                                && eligible_startup
+                                && !s.update_modal_dismissed
+                                && s.config.dismissed_update_id != key
+                            {
                                 if s.window_visible {
                                     ui.set_update_modal_open(true);
                                 } else {
@@ -614,6 +705,11 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             let mut s = st.borrow_mut();
                             s.is_startup_check = false;
                             s.available_release = None;
+                            s.prerelease_release = None;
+                            ui.set_update_has_dual_choice(false);
+                            ui.set_update_is_commit_refresh(false);
+                            ui.set_update_commit_detail("".into());
+                            ui.set_update_channel_tab(1);
                             if let Some(ref off) = official {
                                 ui.set_update_official_version(format!("v{}", off.version).into());
                             } else {
@@ -756,7 +852,10 @@ fn main() -> Result<(), slint::PlatformError> {
         window_visible: !hide_at_start,
         update_rx: None,
         available_release: None,
+        prerelease_release: None,
         rollback_release: None,
+        last_install_release: None,
+        current_modal_update_id: String::new(),
         is_startup_check: false,
         pending_update_modal: false,
         update_modal_dismissed: false,
@@ -944,6 +1043,23 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade() {
                 let mut s = st.borrow_mut();
                 s.config.start_minimized = enabled && s.tray_available;
+                match storage::save("config.json", &s.config) {
+                    Ok(()) => ui.set_settings_error("".into()),
+                    Err(err) => ui.set_settings_error(err.into()),
+                }
+                sync_settings_props(&ui, &s);
+            }
+        });
+    }
+
+    // Instant save: include pre-release update prompts
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_toggle_include_prereleases(move |enabled| {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                s.config.include_prereleases = enabled;
                 match storage::save("config.json", &s.config) {
                     Ok(()) => ui.set_settings_error("".into()),
                     Err(err) => ui.set_settings_error(err.into()),
@@ -1493,14 +1609,44 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Auto-updater: download & install update
+    // Auto-updater: download & install update (primary / official / retry)
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
         ui.on_install_update(move || {
             if let Some(ui) = weak.upgrade() {
                 let mut s = st.borrow_mut();
-                if let Some(info) = s.available_release.clone() {
+                let target = if ui.get_update_status() == 6 {
+                    s.last_install_release
+                        .clone()
+                        .or_else(|| s.available_release.clone())
+                } else {
+                    s.available_release.clone()
+                };
+                if let Some(info) = target {
+                    s.last_install_release = Some(info.clone());
+                    let token = s.single_instance.exit_token().to_string();
+                    let (tx, rx) = mpsc::channel();
+                    s.update_rx = Some(rx);
+                    s.is_startup_check = false;
+                    ui.set_update_error("".into());
+                    ui.set_update_progress(0.0);
+                    ui.set_update_status(4);
+                    std::thread::spawn(move || updater::download_and_launch_updater(info, token, tx));
+                }
+            }
+        });
+    }
+
+    // Auto-updater: download & install pre-release build
+    {
+        let weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_install_prerelease(move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut s = st.borrow_mut();
+                if let Some(info) = s.prerelease_release.clone() {
+                    s.last_install_release = Some(info.clone());
                     let token = s.single_instance.exit_token().to_string();
                     let (tx, rx) = mpsc::channel();
                     s.update_rx = Some(rx);
@@ -1522,6 +1668,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade() {
                 let mut s = st.borrow_mut();
                 if let Some(info) = s.rollback_release.clone() {
+                    s.last_install_release = Some(info.clone());
                     let token = s.single_instance.exit_token().to_string();
                     let (tx, rx) = mpsc::channel();
                     s.update_rx = Some(rx);
@@ -1535,7 +1682,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Auto-updater: dismiss modal
+    // Auto-updater: dismiss modal (persisted until a newer version/commit arrives)
     {
         let weak = ui.as_weak();
         let st = Rc::clone(&state);
@@ -1544,6 +1691,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = st.borrow_mut();
                 s.update_modal_dismissed = true;
                 s.pending_update_modal = false;
+                if !s.current_modal_update_id.is_empty() {
+                    s.config.dismissed_update_id = s.current_modal_update_id.clone();
+                    let _ = storage::save("config.json", &s.config);
+                }
                 ui.set_update_modal_open(false);
             }
         });

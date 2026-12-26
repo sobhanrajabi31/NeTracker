@@ -466,11 +466,19 @@ export component AppWindow inherits Window {
     in-out property <string> about-version-text: "v0.3.10";
     in-out property <int> update-status: 0; // 0=idle, 1=checking, 2=up-to-date, 3=official available, 4=downloading, 5=installing, 6=error, 7=prerelease available, 8=on prerelease ahead
     in-out property <string> update-latest-version: "";
+    in-out property <string> update-latest-tag: "";
+    in-out property <string> update-pre-version: "";
+    in-out property <string> update-pre-tag: "";
+    in-out property <string> update-commit-detail: "";
     in-out property <string> update-official-version: "";
+    in-out property <bool> update-has-dual-choice: false;
+    in-out property <bool> update-is-commit-refresh: false;
+    in-out property <int> update-channel-tab: 0; // 0=Official, 1=Pre-release
     in-out property <float> update-progress: 0.0;
     in-out property <string> update-error: "";
     in-out property <bool> update-modal-open: false;
     in-out property <bool> update-modal-is-prerelease: false;
+    in-out property <bool> include-prereleases: false;
     in-out property <string> backend-text: "Windows ETW";
     in-out property <string> data-folder-text: "";
     in-out property <string> repo-url: "https://github.com/sobhanrajabi31/NeTracker";
@@ -519,6 +527,7 @@ export component AppWindow inherits Window {
     callback toggle-startup(bool);
     callback toggle-close-to-tray(bool);
     callback toggle-start-minimized(bool);
+    callback toggle-include-prereleases(bool);
     callback toggle-prefer-x11(bool);
     callback reset-usage();
     callback chart-hover(float);
@@ -527,6 +536,7 @@ export component AppWindow inherits Window {
     callback open-data-folder();
     callback check-for-updates();
     callback install-update();
+    callback install-prerelease();
     callback install-rollback();
     callback dismiss-update-modal();
     callback toggle-focus(bool);
@@ -2377,6 +2387,24 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Pre-release update notifications"; color: c-text; font-size: 13px; }
+                                        Text { text: "Show startup prompts for test pre-release builds on official releases."; color: c-muted; font-size: 11px; wrap: word-wrap; }
+                                    }
+                                    ToggleSwitch {
+                                        checked: include-prereleases;
+                                        track-off: c-line;
+                                        track-on: c-green;
+                                        thumb-off: c-muted;
+                                        thumb-on: c-on-accent;
+                                        y: (parent.height - self.height) / 2;
+                                        toggled(v) => { root.toggle-include-prereleases(v); }
+                                    }
+                                }
+
                                 if is-linux: HorizontalLayout {
                                     alignment: space-between;
                                     VerticalLayout {
@@ -2539,18 +2567,23 @@ export component AppWindow inherits Window {
                 }
 
                 // ===================== TAB 4: ABOUT =====================
-                if active-tab == 4: Flickable {
+                if active-tab == 4: Rectangle {
                     width: parent.width;
                     height: parent.height;
-                    content-height: about-layout.preferred-height;
+                    clip: true;
 
-                    about-layout := VerticalLayout {
+                    about-flick := Flickable {
                         width: parent.width;
-                        padding-left: compact ? 18px : 32px;
-                        padding-right: compact ? 18px : 32px;
-                        padding-top: compact ? 18px : 26px;
-                        padding-bottom: 28px;
-                        spacing: 16px;
+                        height: parent.height;
+                        content-height: about-layout.preferred-height;
+
+                        about-layout := VerticalLayout {
+                            width: parent.width;
+                            padding-left: compact ? 18px : 32px;
+                            padding-right: compact ? 20px : 32px;
+                            padding-top: compact ? 18px : 26px;
+                            padding-bottom: 28px;
+                            spacing: 16px;
 
                         Text {
                             text: "About";
@@ -2618,7 +2651,7 @@ export component AppWindow inherits Window {
 
                                 // Check for updates
                                 VerticalLayout {
-                                    spacing: 8px;
+                                    spacing: 10px;
                                     HorizontalLayout {
                                         alignment: space-between;
                                         spacing: 10px;
@@ -2668,7 +2701,7 @@ export component AppWindow inherits Window {
                                             }
                                         }
 
-                                        if update-status == 2: HorizontalLayout {
+                                        if update-status == 2 || (update-status == 8 && update-official-version == ""): HorizontalLayout {
                                             spacing: 8px;
                                             Text {
                                                 text: "Up to date";
@@ -2687,26 +2720,14 @@ export component AppWindow inherits Window {
                                             }
                                         }
 
-                                        if update-status == 3: HorizontalLayout {
-                                            spacing: 8px;
-                                            Rectangle {
-                                                height: 26px;
-                                                y: (parent.height - self.height) / 2;
-                                                border-radius: 13px;
-                                                background: dark-mode ? #11241E : #E6F5EF;
-                                                border-width: 1px;
-                                                border-color: c-green;
-                                                HorizontalLayout {
-                                                    padding-left: 10px;
-                                                    padding-right: 10px;
-                                                    Text {
-                                                        text: update-latest-version;
-                                                        color: c-green;
-                                                        font-size: 11px;
-                                                        font-weight: 600;
-                                                        vertical-alignment: center;
-                                                    }
-                                                }
+                                        if update-status == 3 && !update-has-dual-choice: HorizontalLayout {
+                                            spacing: 10px;
+                                            Text {
+                                                text: update-latest-version + " (new)";
+                                                color: c-green;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
                                             }
                                             ActionButton {
                                                 label: "Install";
@@ -2772,41 +2793,71 @@ export component AppWindow inherits Window {
                                             clicked => { root.check-for-updates(); }
                                         }
 
-                                        if update-status == 7: HorizontalLayout {
-                                            spacing: 8px;
-                                            Text {
-                                                text: "Up to date";
-                                                color: c-green;
-                                                font-size: 12px;
-                                                font-weight: 600;
-                                                vertical-alignment: center;
-                                            }
-                                            ActionButton {
-                                                label: "Check again";
-                                                bg-color: c-bg;
-                                                bg-hover: c-raised;
-                                                border-clr: c-line;
-                                                text-clr: c-text;
-                                                clicked => { root.check-for-updates(); }
-                                            }
-                                        }
+                                        // Segmented channel switcher when both channels have relevant info
+                                        if (update-status == 3 && update-has-dual-choice) || update-status == 7 || (update-status == 8 && update-official-version != ""): Rectangle {
+                                            height: 30px;
+                                            border-radius: 8px;
+                                            background: c-bg;
+                                            border-width: 1px;
+                                            border-color: c-line;
+                                            HorizontalLayout {
+                                                padding: 3px;
+                                                spacing: 4px;
 
-                                        if update-status == 8: HorizontalLayout {
-                                            spacing: 8px;
-                                            Text {
-                                                text: "Up to date (Pre-release)";
-                                                color: c-green;
-                                                font-size: 12px;
-                                                font-weight: 600;
-                                                vertical-alignment: center;
-                                            }
-                                            ActionButton {
-                                                label: "Check again";
-                                                bg-color: c-bg;
-                                                bg-hover: c-raised;
-                                                border-clr: c-line;
-                                                text-clr: c-text;
-                                                clicked => { root.check-for-updates(); }
+                                                Rectangle {
+                                                    width: 72px;
+                                                    border-radius: 5px;
+                                                    background: update-channel-tab == 0 ? c-nav-active : (off-seg-touch.has-hover ? c-hover : transparent);
+                                                    animate background { duration: 140ms; easing: ease-out; }
+                                                    Text {
+                                                        text: "Official";
+                                                        color: update-channel-tab == 0 ? c-text : c-muted;
+                                                        font-size: 11px;
+                                                        font-weight: update-channel-tab == 0 ? 600 : 500;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    off-seg-touch := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.update-channel-tab = 0; }
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    width: 1px;
+                                                    height: 14px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    background: c-line;
+                                                }
+
+                                                Rectangle {
+                                                    width: 94px;
+                                                    border-radius: 5px;
+                                                    background: update-channel-tab == 1 ? c-nav-active : (pre-seg-touch.has-hover ? c-hover : transparent);
+                                                    animate background { duration: 140ms; easing: ease-out; }
+                                                    HorizontalLayout {
+                                                        alignment: center;
+                                                        spacing: 5px;
+                                                        if (update-status == 3 && update-has-dual-choice) || update-status == 7: Rectangle {
+                                                            width: 5px;
+                                                            height: 5px;
+                                                            y: (parent.height - self.height) / 2;
+                                                            border-radius: 3px;
+                                                            background: #D99B26;
+                                                        }
+                                                        Text {
+                                                            text: "Pre-release";
+                                                            color: update-channel-tab == 1 ? c-text : c-muted;
+                                                            font-size: 11px;
+                                                            font-weight: update-channel-tab == 1 ? 600 : 500;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    pre-seg-touch := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.update-channel-tab = 1; }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2818,60 +2869,328 @@ export component AppWindow inherits Window {
                                         wrap: word-wrap;
                                     }
 
-                                    if update-status == 7: Rectangle {
-                                        border-radius: 10px;
-                                        background: dark-mode ? #231D10 : #FEF7E6;
-                                        border-width: 1px;
-                                        border-color: dark-mode ? #6B4F12 : #F2D08A;
-                                        HorizontalLayout {
-                                            padding: 10px;
-                                            spacing: 10px;
-                                            alignment: space-between;
-                                            Text {
-                                                horizontal-stretch: 1;
-                                                text: "Test pre-release " + update-latest-version + " is available. It may contain bugs — want to try it?";
-                                                color: dark-mode ? #F5C96B : #8A5A00;
-                                                font-size: 11px;
-                                                wrap: word-wrap;
-                                                vertical-alignment: center;
-                                            }
-                                            ActionButton {
-                                                label: "Try pre-release";
-                                                bg-color: c-bg;
-                                                bg-hover: c-raised;
-                                                border-clr: dark-mode ? #8A6518 : #E0B252;
-                                                text-clr: dark-mode ? #F5C96B : #8A5A00;
-                                                y: (parent.height - self.height) / 2;
-                                                clicked => { root.install-update(); }
-                                            }
-                                        }
-                                    }
-
-                                    if update-status == 8 && update-official-version != "": Rectangle {
+                                    // Unified channel detail panel
+                                    if (update-status == 3 && update-has-dual-choice) || update-status == 7 || (update-status == 8 && update-official-version != ""): Rectangle {
                                         border-radius: 10px;
                                         background: c-bg;
                                         border-width: 1px;
                                         border-color: c-line;
-                                        HorizontalLayout {
-                                            padding: 10px;
-                                            spacing: 10px;
-                                            alignment: space-between;
-                                            Text {
-                                                horizontal-stretch: 1;
-                                                text: "You are on a test build ahead of official release " + update-official-version + ".";
-                                                color: c-muted;
-                                                font-size: 11px;
-                                                wrap: word-wrap;
-                                                vertical-alignment: center;
+
+                                        VerticalLayout {
+                                            padding: 12px;
+
+                                            // Official tab content
+                                            if update-channel-tab == 0 && update-status == 3: HorizontalLayout {
+                                                spacing: 12px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    min-width: 0px;
+                                                    spacing: 3px;
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            width: 6px;
+                                                            height: 6px;
+                                                            y: (parent.height - self.height) / 2;
+                                                            border-radius: 3px;
+                                                            background: c-green;
+                                                        }
+                                                        Text {
+                                                            text: update-latest-version + " (new)";
+                                                            color: c-text;
+                                                            font-size: 13px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        alignment: start;
+                                                        Text {
+                                                            text: "Stable release";
+                                                            color: c-muted;
+                                                            font-size: 11px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Rectangle {
+                                                            height: 16px;
+                                                            width: off-rn.preferred-width;
+                                                            background: transparent;
+                                                            off-rn := Text {
+                                                                text: "Release notes ↗";
+                                                                color: c-blue;
+                                                                font-size: 11px;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            TouchArea {
+                                                                mouse-cursor: pointer;
+                                                                clicked => { root.open-url(root.repo-url + "/releases/tag/" + root.update-latest-tag); }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                ActionButton {
+                                                    horizontal-stretch: 0;
+                                                    label: "Install";
+                                                    bg-color: c-green;
+                                                    bg-hover: c-green;
+                                                    border-clr: c-green;
+                                                    text-clr: c-on-accent;
+                                                    y: (parent.height - self.height) / 2;
+                                                    clicked => { root.install-update(); }
+                                                }
                                             }
-                                            ActionButton {
-                                                label: "Switch to official";
-                                                bg-color: c-surface;
-                                                bg-hover: c-raised;
-                                                border-clr: c-line;
-                                                text-clr: c-text;
-                                                y: (parent.height - self.height) / 2;
-                                                clicked => { root.install-rollback(); }
+
+                                            if update-channel-tab == 0 && update-status == 7 && update-official-version == "": HorizontalLayout {
+                                                spacing: 12px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    min-width: 0px;
+                                                    spacing: 3px;
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            width: 6px;
+                                                            height: 6px;
+                                                            y: (parent.height - self.height) / 2;
+                                                            border-radius: 3px;
+                                                            background: c-green;
+                                                        }
+                                                        Text {
+                                                            text: "Up to date";
+                                                            color: c-text;
+                                                            font-size: 13px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: "Running the latest stable release";
+                                                        color: c-muted;
+                                                        font-size: 11px;
+                                                    }
+                                                }
+                                                ActionButton {
+                                                    horizontal-stretch: 0;
+                                                    label: "Check again";
+                                                    bg-color: c-surface;
+                                                    bg-hover: c-raised;
+                                                    border-clr: c-line;
+                                                    text-clr: c-text;
+                                                    y: (parent.height - self.height) / 2;
+                                                    clicked => { root.check-for-updates(); }
+                                                }
+                                            }
+
+                                            if update-channel-tab == 0 && (update-status == 7 || update-status == 8) && update-official-version != "": HorizontalLayout {
+                                                spacing: 12px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    min-width: 0px;
+                                                    spacing: 3px;
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            width: 6px;
+                                                            height: 6px;
+                                                            y: (parent.height - self.height) / 2;
+                                                            border-radius: 3px;
+                                                            background: c-green;
+                                                        }
+                                                        Text {
+                                                            text: update-official-version;
+                                                            color: c-text;
+                                                            font-size: 13px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: "Switch back to the latest stable release";
+                                                        color: c-muted;
+                                                        font-size: 11px;
+                                                    }
+                                                }
+                                                ActionButton {
+                                                    horizontal-stretch: 0;
+                                                    label: "Switch";
+                                                    bg-color: c-surface;
+                                                    bg-hover: c-raised;
+                                                    border-clr: c-line;
+                                                    text-clr: c-text;
+                                                    y: (parent.height - self.height) / 2;
+                                                    clicked => { root.install-rollback(); }
+                                                }
+                                            }
+
+                                            // Pre-release tab content
+                                            if update-channel-tab == 1 && update-status == 3 && update-has-dual-choice: HorizontalLayout {
+                                                spacing: 12px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    min-width: 0px;
+                                                    spacing: 3px;
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            width: 6px;
+                                                            height: 6px;
+                                                            y: (parent.height - self.height) / 2;
+                                                            border-radius: 3px;
+                                                            background: #D99B26;
+                                                        }
+                                                        Text {
+                                                            text: update-pre-version + " (new)";
+                                                            color: c-text;
+                                                            font-size: 13px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        alignment: start;
+                                                        Text {
+                                                            text: "Test build, may contain bugs";
+                                                            color: c-muted;
+                                                            font-size: 11px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Rectangle {
+                                                            height: 16px;
+                                                            width: pre-dual-rn.preferred-width;
+                                                            background: transparent;
+                                                            pre-dual-rn := Text {
+                                                                text: "Release notes ↗";
+                                                                color: c-blue;
+                                                                font-size: 11px;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            TouchArea {
+                                                                mouse-cursor: pointer;
+                                                                clicked => { root.open-url(root.repo-url + "/releases/tag/" + root.update-pre-tag); }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                ActionButton {
+                                                    horizontal-stretch: 0;
+                                                    label: "Install";
+                                                    bg-color: c-surface;
+                                                    bg-hover: c-raised;
+                                                    border-clr: c-line;
+                                                    text-clr: c-text;
+                                                    y: (parent.height - self.height) / 2;
+                                                    clicked => { root.install-prerelease(); }
+                                                }
+                                            }
+
+                                            if update-channel-tab == 1 && update-status == 7: HorizontalLayout {
+                                                spacing: 12px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    min-width: 0px;
+                                                    spacing: 3px;
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            width: 6px;
+                                                            height: 6px;
+                                                            y: (parent.height - self.height) / 2;
+                                                            border-radius: 3px;
+                                                            background: #D99B26;
+                                                        }
+                                                        Text {
+                                                            text: update-is-commit-refresh ? (update-latest-version + " (new build)") : (update-latest-version + " (new)");
+                                                            color: c-text;
+                                                            font-size: 13px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        alignment: start;
+                                                        Text {
+                                                            text: update-is-commit-refresh ? update-commit-detail : "Test build, may contain bugs";
+                                                            color: c-muted;
+                                                            font-size: 11px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Rectangle {
+                                                            height: 16px;
+                                                            width: pre-rn.preferred-width;
+                                                            background: transparent;
+                                                            pre-rn := Text {
+                                                                text: "Release notes ↗";
+                                                                color: c-blue;
+                                                                font-size: 11px;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            TouchArea {
+                                                                mouse-cursor: pointer;
+                                                                clicked => { root.open-url(root.repo-url + "/releases/tag/" + root.update-pre-tag); }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                ActionButton {
+                                                    horizontal-stretch: 0;
+                                                    label: "Install";
+                                                    bg-color: c-surface;
+                                                    bg-hover: c-raised;
+                                                    border-clr: c-line;
+                                                    text-clr: c-text;
+                                                    y: (parent.height - self.height) / 2;
+                                                    clicked => { root.install-prerelease(); }
+                                                }
+                                            }
+
+                                            if update-channel-tab == 1 && update-status == 8: HorizontalLayout {
+                                                spacing: 12px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    min-width: 0px;
+                                                    spacing: 3px;
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            width: 6px;
+                                                            height: 6px;
+                                                            y: (parent.height - self.height) / 2;
+                                                            border-radius: 3px;
+                                                            background: #D99B26;
+                                                        }
+                                                        Text {
+                                                            text: "Up to date";
+                                                            color: c-text;
+                                                            font-size: 13px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: "Running the latest test build";
+                                                        color: c-muted;
+                                                        font-size: 11px;
+                                                    }
+                                                }
+                                                ActionButton {
+                                                    horizontal-stretch: 0;
+                                                    label: "Check again";
+                                                    bg-color: c-surface;
+                                                    bg-hover: c-raised;
+                                                    border-clr: c-line;
+                                                    text-clr: c-text;
+                                                    y: (parent.height - self.height) / 2;
+                                                    clicked => { root.check-for-updates(); }
+                                                }
                                             }
                                         }
                                     }
@@ -2934,6 +3253,41 @@ export component AppWindow inherits Window {
                                         clicked => { root.open-data-folder(); }
                                     }
                                 }
+                            }
+                        }
+                    }
+                    }
+
+                    // Custom sleek vertical scrollbar for About
+                    if about-flick.content-height > about-flick.height: Rectangle {
+                        x: parent.width - 10px;
+                        y: 4px;
+                        width: 10px;
+                        height: parent.height - 8px;
+                        background: transparent;
+
+                        property <length> max-scroll: max(1px, about-flick.content-height - about-flick.height);
+                        property <length> thumb-h: max(28px, self.height * (about-flick.height / max(about-flick.content-height, 1px)));
+                        property <length> track-range: max(1px, self.height - thumb-h);
+
+                        Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: min(max((-about-flick.content-y / parent.max-scroll) * parent.track-range, 0px), parent.track-range);
+                            width: (about-sb-touch.has-hover || about-sb-touch.pressed) ? 6px : 4px;
+                            height: parent.thumb-h;
+                            border-radius: self.width / 2;
+                            background: about-sb-touch.pressed ? c-green : (about-sb-touch.has-hover ? c-muted : c-line);
+                            animate width { duration: 120ms; easing: ease-out; }
+                            animate background { duration: 140ms; easing: ease-out; }
+                        }
+
+                        about-sb-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            moved => {
+                                about-flick.content-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
+                            }
+                            clicked => {
+                                about-flick.content-y = -min(max((self.mouse-y - parent.thumb-h / 2) / parent.track-range, 0.0), 1.0) * parent.max-scroll;
                             }
                         }
                     }
@@ -3069,41 +3423,28 @@ export component AppWindow inherits Window {
                         spacing: 2px;
                         alignment: center;
                         Text {
-                            text: update-modal-is-prerelease ? "Test pre-release available" : "Update available";
+                            text: update-is-commit-refresh ? "New test build available" : (update-modal-is-prerelease ? "Test build available" : "Update available");
                             color: c-text;
                             font-size: 15px;
                             font-weight: 600;
                         }
                         Text {
-                            text: version-text + "  →  " + update-latest-version;
-                            color: update-modal-is-prerelease ? (dark-mode ? #F5C96B : #8A5A00) : c-green;
+                            text: update-is-commit-refresh
+                                ? (update-latest-version + " (" + update-commit-detail + ")")
+                                : (version-text + "  →  " + update-latest-version + " (new)");
+                            color: update-modal-is-prerelease ? (dark-mode ? #E5B55C : #9A6700) : c-green;
                             font-size: 12px;
                             font-weight: 600;
                         }
                     }
                 }
 
-                if update-modal-is-prerelease: Rectangle {
-                    border-radius: 8px;
-                    background: dark-mode ? #231D10 : #FEF7E6;
-                    border-width: 1px;
-                    border-color: dark-mode ? #6B4F12 : #F2D08A;
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        padding-top: 7px;
-                        padding-bottom: 7px;
-                        Text {
-                            text: "Test build — may contain bugs.";
-                            color: dark-mode ? #F5C96B : #8A5A00;
-                            font-size: 11px;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-
-                if !update-modal-is-prerelease: Text {
-                    text: "A new official release of NeTracker is ready.";
+                Text {
+                    text: update-is-commit-refresh
+                        ? "A newer commit was published for your current test build."
+                        : (update-modal-is-prerelease
+                            ? "Pre-release test build — may contain bugs."
+                            : "A new stable release of NeTracker is ready.");
                     color: c-muted;
                     font-size: 12px;
                     wrap: word-wrap;
@@ -3125,7 +3466,7 @@ export component AppWindow inherits Window {
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                root.open-url(root.repo-url + "/releases/tag/" + root.update-latest-version);
+                                root.open-url(root.repo-url + "/releases/tag/" + root.update-latest-tag);
                             }
                         }
                     }
@@ -3172,7 +3513,7 @@ export component AppWindow inherits Window {
                     alignment: end;
                     spacing: 8px;
                     if update-status != 5: ActionButton {
-                        label: update-modal-is-prerelease ? "Stay on official" : "Later";
+                        label: update-modal-is-prerelease && !update-is-commit-refresh ? "Stay on official" : "Later";
                         bg-color: c-bg;
                         bg-hover: c-raised;
                         border-clr: c-line;
@@ -3180,7 +3521,7 @@ export component AppWindow inherits Window {
                         clicked => { root.dismiss-update-modal(); }
                     }
                     if update-status != 4 && update-status != 5: ActionButton {
-                        label: update-status == 6 ? "Retry install" : (update-modal-is-prerelease ? "Try pre-release" : "Install update");
+                        label: update-status == 6 ? "Retry install" : (update-is-commit-refresh ? "Update build" : (update-modal-is-prerelease ? "Install test" : "Install update"));
                         bg-color: c-green;
                         bg-hover: c-green;
                         border-clr: c-green;
