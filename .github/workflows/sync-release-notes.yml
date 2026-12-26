@@ -45,8 +45,13 @@ jobs:
               continue
             fi
 
+            EXISTING_LOCK=$(gh release view "$TAG" --json body --jq '.body // ""' | grep -oE 'Rollback-Lock: `v[0-9]+\.[0-9]+\.[0-9]+`' | head -n1 || true)
             {
-              echo "\`${TAG}\` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive"
+              if [ -n "$EXISTING_LOCK" ]; then
+                echo "\`${TAG}\` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive · ${EXISTING_LOCK}"
+              else
+                echo "\`${TAG}\` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive"
+              fi
               echo ""
               echo "$NOTES"
             } > "$OUT"

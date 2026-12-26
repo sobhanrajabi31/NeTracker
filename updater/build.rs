@@ -8,10 +8,29 @@ fn main() {
     );
     println!("cargo:rerun-if-env-changed=NETRACKER_PRERELEASE");
 
+    let manifest_dir = std::path::PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"),
+    );
+    let root_cargo = manifest_dir
+        .parent()
+        .expect("updater crate must live inside repo root")
+        .join("Cargo.toml");
+    let min_rollback = std::fs::read_to_string(&root_cargo)
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                let trimmed = line.trim();
+                let rest = trimmed.strip_prefix("min_rollback_version")?.trim();
+                let rest = rest.strip_prefix('=')?.trim();
+                let val = rest.trim_matches('"').trim();
+                (!val.is_empty()).then(|| val.to_string())
+            })
+        })
+        .unwrap_or_else(|| "0.4.0".to_string());
+    println!("cargo:rustc-env=NETRACKER_MIN_ROLLBACK_VERSION={}", min_rollback);
+    println!("cargo:rerun-if-changed={}", root_cargo.display());
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        let manifest_dir = std::path::PathBuf::from(
-            std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"),
-        );
         let icon_path = manifest_dir
             .parent()
             .expect("updater crate must live inside repo root")

@@ -2,6 +2,11 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.4] - 2026-12-26
+
+- **Data-compatibility rollback lock (`Cargo.toml`, `build.rs`, `updater/build.rs`, `src/updater.rs`, `updater/src/main.rs`, `src/main.rs`, `ui/app.slint`):** Enforce a 3-layer `min_rollback_version` red flag (`0.4.0` baseline for the `focus_profiles` schema migration) compiled into both binaries, persisted monotonically in `compat_floor.txt`, and published in release `Rollback-Lock` metadata. Block rollbacks below the floor in both GUI (`Locked` state, `rollback_release = None`) and CLI updater, and warn before one-way upgrades.
+- **Range pre-release cleanup (`.github/workflows/build.yml`, `.github/workflows/sync-release-notes.yml`, `README.md`):** On official release publish, delete every pre-release and tag in `(prev_official, target_official]` instead of only matching `v<version>-*`, and preserve `Rollback-Lock` metadata when syncing release notes from `CHANGELOG.md`.
+
 ## [0.4.3] - 2026-12-26
 
 - **Smart multi-channel updater (`src/updater.rs`, `updater/src/main.rs`, `src/main.rs`, `src/config.rs`, `ui/app.slint`):** Detect same-version pre-release commit changes via `+sha` build metadata (`NeTracker --version`, `version.txt`, GitHub `target_commitish` + body fallback), replace stacked amber banners with a unified `Official` / `Pre-release` segmented channel switcher and explicit `(new)` labels in About, keep the startup modal single-action, persist `dismissed_update_id` in `config.json`, gate official-user startup pre-release popups behind `include_prereleases`, raise release fetch window to `per_page=30`, and add decision-matrix unit tests.

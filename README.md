@@ -102,8 +102,9 @@ On every push to `main`/`master` (or manual dispatch), `.github/workflows/build.
 
 1. Verifies the version from `Cargo.toml`.
 2. Builds 5 artifacts: `NeTracker-Windows-x64.zip`, `NeTracker-Linux-x64.tar.gz`, `NeTracker-macOS-ARM64.zip`, `NeTracker-macOS-Intel.zip`, and `NeTracker-Source.zip`.
-3. `main`/`master` publishes official `v<version>` releases; `fix/**`, `feat/**`, `hotfix/**`, and `stage/**` publish `v<version>-test` pre-releases with `SHA256SUMS.txt` and extracted notes from [CHANGELOG.md](CHANGELOG.md). Existing releases and tags are never deleted.
-4. Official (non-prerelease) releases auto-update the version badge in `README.md`, and `.github/workflows/sync-release-notes.yml` keeps release notes and the README version synced. Every workflow run prunes previous completed Actions runs and artifacts while keeping only the latest run (`retention-days: 7`).
+3. `main`/`master` publishes official `v<version>` releases; `fix/**`, `feat/**`, `hotfix/**`, and `stage/**` publish monotonic patch-bumped `v<version>-test` pre-releases (each test iteration bumps patch, e.g. `v0.4.5-test` → `v0.4.6-test`) with `SHA256SUMS.txt`, `Rollback-Lock: v<min_rollback_version>`, and extracted notes from [CHANGELOG.md](CHANGELOG.md). Publishing an official release deletes all pre-releases and tags in `(prev_official, target_official]`.
+4. `min_rollback_version` in `Cargo.toml` sets the data-compatibility floor (`compat_floor.txt` + `Rollback-Lock` metadata): rollbacks below it are blocked in both GUI and `NeTracker-Updater`.
+5. Official (non-prerelease) releases auto-update the version badge in `README.md`, and `.github/workflows/sync-release-notes.yml` keeps release notes (preserving `Rollback-Lock`) and the README version synced. Every workflow run prunes previous completed Actions runs and artifacts while keeping only the latest run (`retention-days: 7`).
 
 ## Build from Source
 

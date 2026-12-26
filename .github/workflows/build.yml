@@ -36,6 +36,7 @@ jobs:
       tag: ${{ steps.read.outputs.tag }}
       prerelease: ${{ steps.read.outputs.prerelease }}
       title: ${{ steps.read.outputs.title }}
+      min_rollback: ${{ steps.read.outputs.min_rollback }}
 
     steps:
       - name: Checkout
@@ -79,11 +80,17 @@ jobs:
             TITLE="NeTracker v${VERSION} (Test Pre-Release — ${BRANCH})"
           fi
 
+          MIN_ROLLBACK=$(grep -E '^min_rollback_version\s*=\s*"' Cargo.toml | head -n1 | sed -E 's/^min_rollback_version\s*=\s*"([^"]+)".*/\1/')
+          if [ -z "$MIN_ROLLBACK" ]; then
+            MIN_ROLLBACK="0.4.0"
+          fi
+
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
-          echo "Detected Branch=${BRANCH} Version=${VERSION} Tag=${TAG} PreRelease=${PRERELEASE}"
+          echo "min_rollback=${MIN_ROLLBACK}" >> "$GITHUB_OUTPUT"
+          echo "Detected Branch=${BRANCH} Version=${VERSION} Tag=${TAG} PreRelease=${PRERELEASE} MinRollback=${MIN_ROLLBACK}"
 
   build:
     name: ${{ matrix.name }}
@@ -446,6 +453,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          MIN_ROLLBACK: ${{ needs.version.outputs.min_rollback }}
           BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -472,17 +480,17 @@ jobs:
 
           {
             if [ "$PRERELEASE" = "true" ]; then
-              echo "> **Test Pre-Release** · Branch: \`${BRANCH}\` · Commit: \`$(git rev-parse --short HEAD)\`"
+              echo "> **Test Pre-Release** · Branch: \`${BRANCH}\` · Commit: \`$(git rev-parse --short HEAD)\` · Rollback-Lock: \`v${MIN_ROLLBACK}\`"
               echo ""
             fi
-            echo "\`${TAG}\` · Windows x64 · Linux x64 · Source Archive"
+            echo "\`${TAG}\` · Windows x64 · Linux x64 · Source Archive · Rollback-Lock: \`v${MIN_ROLLBACK}\`"
             echo ""
             echo "> *(macOS builds attach automatically once macOS runners complete, or via \"Build & Attach macOS to Release\")*"
             echo ""
             echo "$NOTES"
           } > release_notes.md
 
-      - name: Delete matching pre-release before official release
+      - name: Delete pre-releases in range before official release
         if: needs.version.outputs.prerelease == 'false'
         shell: bash
         env:
@@ -490,25 +498,65 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
 
-          PREFIX="v${VERSION}-"
-          MATCHING_TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
-            | jq -r --arg prefix "$PREFIX" '.[] | select(.isPrerelease and (.tagName | startswith($prefix))) | .tagName')
+          def parse_ver(tag):
+              m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)', tag.strip())
+              return tuple(int(x) for x in m.groups()) if m else None
 
-          if [ -n "$MATCHING_TAGS" ]; then
-            while IFS= read -r PRE_TAG; do
-              [ -z "$PRE_TAG" ] && continue
-              echo "Deleting pre-release and tag ${PRE_TAG} before publishing v${VERSION}..."
-              gh release delete "$PRE_TAG" --cleanup-tag --yes
-            done <<< "$MATCHING_TAGS"
-          else
-            echo "No matching pre-release found for v${VERSION}."
-          fi
+          target_ver = parse_ver(os.environ['VERSION'])
+          if target_ver is None:
+              print(f"Invalid target version: {os.environ['VERSION']}", file=sys.stderr)
+              sys.exit(1)
 
-          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}-test" >/dev/null 2>&1; then
-            echo "Deleting leftover pre-release tag v${VERSION}-test..."
-            git push origin --delete "v${VERSION}-test" || true
-          fi
+          raw = subprocess.check_output(
+              ['gh', 'release', 'list', '--limit', '100', '--json', 'tagName,isPrerelease,isDraft'],
+              text=True
+          )
+          releases = json.loads(raw)
+
+          officials = [
+              parse_ver(r['tagName'])
+              for r in releases
+              if not r['isPrerelease'] and not r['isDraft'] and parse_ver(r['tagName']) is not None
+          ]
+          older_officials = [v for v in officials if v < target_ver]
+          prev_official = max(older_officials) if older_officials else None
+          print(f"Cleanup range for official v{os.environ['VERSION']}: ({prev_official}, {target_ver}]")
+
+          def in_range(v):
+              return v is not None and v <= target_ver and (prev_official is None or v > prev_official)
+
+          deleted = False
+          for r in releases:
+              if not r['isPrerelease']:
+                  continue
+              tag = r['tagName']
+              v = parse_ver(tag)
+              if in_range(v):
+                  print(f"Deleting pre-release and tag {tag}...")
+                  subprocess.run(['gh', 'release', 'delete', tag, '--cleanup-tag', '--yes'], check=True)
+                  deleted = True
+
+          tags_raw = subprocess.check_output(
+              ['git', 'ls-remote', '--tags', 'origin', 'refs/tags/v*-*'],
+              text=True
+          )
+          for line in tags_raw.splitlines():
+              parts = line.split('\t')
+              if len(parts) != 2 or parts[1].endswith('^{}'):
+                  continue
+              tag = parts[1].removeprefix('refs/tags/')
+              v = parse_ver(tag)
+              if in_range(v):
+                  print(f"Deleting leftover pre-release tag {tag}...")
+                  subprocess.run(['git', 'push', 'origin', '--delete', tag], check=False)
+                  deleted = True
+
+          if not deleted:
+              print("No pre-releases found in range.")
+          PY
 
       - name: Publish Tag & GitHub Release
         shell: bash

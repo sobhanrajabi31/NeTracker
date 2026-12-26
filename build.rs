@@ -29,6 +29,21 @@ fn main() {
     );
     println!("cargo:rerun-if-env-changed=NETRACKER_PRERELEASE");
 
+    let min_rollback = std::fs::read_to_string("Cargo.toml")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                let trimmed = line.trim();
+                let rest = trimmed.strip_prefix("min_rollback_version")?.trim();
+                let rest = rest.strip_prefix('=')?.trim();
+                let val = rest.trim_matches('"').trim();
+                (!val.is_empty()).then(|| val.to_string())
+            })
+        })
+        .unwrap_or_else(|| "0.4.0".to_string());
+    println!("cargo:rustc-env=NETRACKER_MIN_ROLLBACK_VERSION={}", min_rollback);
+    println!("cargo:rerun-if-changed=Cargo.toml");
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=native/windows.cpp");
         println!("cargo:rerun-if-changed=native/focus_windows.cpp");

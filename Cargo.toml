@@ -1,9 +1,15 @@
 [workspace]
 members = [".", "updater"]
 
+[workspace.metadata.netracker]
+# Data/config compatibility floor (red flag). Bump whenever a release changes
+# saved user data (config.json / usage.json) in a way older versions cannot safely read.
+# Rolling back to any version strictly below this floor is blocked in both GUI and CLI.
+min_rollback_version = "0.4.0"
+
 [package]
 name = "netracker"
-version = "0.4.3"
+version = "0.4.4"
 edition = "2021"
 description = "A lightweight desktop network usage monitor"
 license = "MIT"

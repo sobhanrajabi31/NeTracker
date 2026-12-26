@@ -473,6 +473,10 @@ export component AppWindow inherits Window {
     in-out property <string> update-official-version: "";
     in-out property <bool> update-has-dual-choice: false;
     in-out property <bool> update-is-commit-refresh: false;
+    in-out property <bool> update-rollback-blocked: false;
+    in-out property <string> update-rollback-lock-version: "";
+    in-out property <bool> update-is-one-way: false;
+    in-out property <string> update-one-way-lock-version: "";
     in-out property <int> update-channel-tab: 0; // 0=Official, 1=Pre-release
     in-out property <float> update-progress: 0.0;
     in-out property <string> update-error: "";
@@ -2998,7 +3002,7 @@ export component AppWindow inherits Window {
                                                             height: 6px;
                                                             y: (parent.height - self.height) / 2;
                                                             border-radius: 3px;
-                                                            background: c-green;
+                                                            background: update-rollback-blocked ? c-muted : c-green;
                                                         }
                                                         Text {
                                                             text: update-official-version;
@@ -3009,12 +3013,15 @@ export component AppWindow inherits Window {
                                                         }
                                                     }
                                                     Text {
-                                                        text: "Switch back to the latest stable release";
+                                                        text: update-rollback-blocked
+                                                            ? ("Rollback locked — data format changed in " + update-rollback-lock-version)
+                                                            : "Switch back to the latest stable release";
                                                         color: c-muted;
                                                         font-size: 11px;
+                                                        wrap: word-wrap;
                                                     }
                                                 }
-                                                ActionButton {
+                                                if !update-rollback-blocked: ActionButton {
                                                     horizontal-stretch: 0;
                                                     label: "Switch";
                                                     bg-color: c-surface;
@@ -3023,6 +3030,14 @@ export component AppWindow inherits Window {
                                                     text-clr: c-text;
                                                     y: (parent.height - self.height) / 2;
                                                     clicked => { root.install-rollback(); }
+                                                }
+                                                if update-rollback-blocked: Text {
+                                                    horizontal-stretch: 0;
+                                                    text: "Locked";
+                                                    color: c-muted;
+                                                    font-size: 11px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
                                                 }
                                             }
 
@@ -3447,6 +3462,13 @@ export component AppWindow inherits Window {
                             : "A new stable release of NeTracker is ready.");
                     color: c-muted;
                     font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                if update-is-one-way && update-one-way-lock-version != "": Text {
+                    text: "One-way upgrade — cannot roll back below " + update-one-way-lock-version + ".";
+                    color: dark-mode ? #E5B55C : #9A6700;
+                    font-size: 11px;
                     wrap: word-wrap;
                 }
 

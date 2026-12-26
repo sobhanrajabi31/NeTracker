@@ -586,6 +586,13 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                         }
                         updater::UpdateEvent::OfficialAvailable(info) => {
                             let key = info.identity_key();
+                            let one_way = info.one_way_lock_for(
+                                (
+                                    env!("CARGO_PKG_VERSION").split('.').nth(0).and_then(|v| v.parse().ok()).unwrap_or(0),
+                                    env!("CARGO_PKG_VERSION").split('.').nth(1).and_then(|v| v.parse().ok()).unwrap_or(0),
+                                    env!("CARGO_PKG_VERSION").split('.').nth(2).and_then(|v| v.parse().ok()).unwrap_or(0),
+                                )
+                            );
                             ui.set_update_latest_version(format!("v{}", info.version).into());
                             ui.set_update_latest_tag(info.tag.clone().into());
                             ui.set_update_pre_version("".into());
@@ -594,6 +601,12 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             ui.set_update_has_dual_choice(false);
                             ui.set_update_is_commit_refresh(false);
                             ui.set_update_modal_is_prerelease(false);
+                            ui.set_update_rollback_blocked(false);
+                            ui.set_update_rollback_lock_version("".into());
+                            ui.set_update_is_one_way(one_way.is_some());
+                            ui.set_update_one_way_lock_version(
+                                one_way.map(updater::format_semver).unwrap_or_default().into(),
+                            );
                             ui.set_update_channel_tab(0);
                             ui.set_update_status(3);
                             let mut s = st.borrow_mut();
@@ -619,6 +632,12 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             prerelease,
                         } => {
                             let key = official.identity_key();
+                            let local_ver = (
+                                env!("CARGO_PKG_VERSION").split('.').nth(0).and_then(|v| v.parse().ok()).unwrap_or(0),
+                                env!("CARGO_PKG_VERSION").split('.').nth(1).and_then(|v| v.parse().ok()).unwrap_or(0),
+                                env!("CARGO_PKG_VERSION").split('.').nth(2).and_then(|v| v.parse().ok()).unwrap_or(0),
+                            );
+                            let one_way = official.one_way_lock_for(local_ver);
                             ui.set_update_latest_version(format!("v{}", official.version).into());
                             ui.set_update_latest_tag(official.tag.clone().into());
                             ui.set_update_pre_version(format!("v{}", prerelease.version).into());
@@ -627,6 +646,12 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             ui.set_update_has_dual_choice(true);
                             ui.set_update_is_commit_refresh(false);
                             ui.set_update_modal_is_prerelease(false);
+                            ui.set_update_rollback_blocked(false);
+                            ui.set_update_rollback_lock_version("".into());
+                            ui.set_update_is_one_way(one_way.is_some());
+                            ui.set_update_one_way_lock_version(
+                                one_way.map(updater::format_semver).unwrap_or_default().into(),
+                            );
                             ui.set_update_channel_tab(0);
                             ui.set_update_status(3);
                             let mut s = st.borrow_mut();
@@ -650,9 +675,15 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                         updater::UpdateEvent::PrereleaseAvailable {
                             prerelease,
                             same_version_commit,
-                            official_rollback,
+                            rollback,
                         } => {
                             let key = prerelease.identity_key();
+                            let local_ver = (
+                                env!("CARGO_PKG_VERSION").split('.').nth(0).and_then(|v| v.parse().ok()).unwrap_or(0),
+                                env!("CARGO_PKG_VERSION").split('.').nth(1).and_then(|v| v.parse().ok()).unwrap_or(0),
+                                env!("CARGO_PKG_VERSION").split('.').nth(2).and_then(|v| v.parse().ok()).unwrap_or(0),
+                            );
+                            let one_way = prerelease.one_way_lock_for(local_ver);
                             let commit_detail = if same_version_commit {
                                 let lsha = updater::current_git_sha();
                                 let lshort = &lsha[..lsha.len().min(7)];
@@ -669,16 +700,40 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             ui.set_update_has_dual_choice(false);
                             ui.set_update_is_commit_refresh(same_version_commit);
                             ui.set_update_modal_is_prerelease(true);
+                            ui.set_update_is_one_way(one_way.is_some());
+                            ui.set_update_one_way_lock_version(
+                                one_way.map(updater::format_semver).unwrap_or_default().into(),
+                            );
                             ui.set_update_channel_tab(if updater::is_current_prerelease() {
                                 1
                             } else {
                                 0
                             });
-                            if let Some(ref off) = official_rollback {
-                                ui.set_update_official_version(format!("v{}", off.version).into());
-                            } else {
-                                ui.set_update_official_version("".into());
-                            }
+                            let rollback_target = match rollback {
+                                updater::RollbackState::Allowed(off) => {
+                                    ui.set_update_official_version(format!("v{}", off.version).into());
+                                    ui.set_update_rollback_blocked(false);
+                                    ui.set_update_rollback_lock_version("".into());
+                                    Some(off)
+                                }
+                                updater::RollbackState::Blocked {
+                                    official,
+                                    locked_at,
+                                } => {
+                                    ui.set_update_official_version(format!("v{}", official.version).into());
+                                    ui.set_update_rollback_blocked(true);
+                                    ui.set_update_rollback_lock_version(
+                                        updater::format_semver(locked_at).into(),
+                                    );
+                                    None
+                                }
+                                updater::RollbackState::None => {
+                                    ui.set_update_official_version("".into());
+                                    ui.set_update_rollback_blocked(false);
+                                    ui.set_update_rollback_lock_version("".into());
+                                    None
+                                }
+                            };
                             ui.set_update_status(7);
                             let mut s = st.borrow_mut();
                             let was_startup = s.is_startup_check;
@@ -687,7 +742,7 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             s.is_startup_check = false;
                             s.available_release = Some(prerelease.clone());
                             s.prerelease_release = Some(prerelease);
-                            s.rollback_release = official_rollback;
+                            s.rollback_release = rollback_target;
                             s.current_modal_update_id = key.clone();
                             if was_startup
                                 && eligible_startup
@@ -701,7 +756,7 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                                 }
                             }
                         }
-                        updater::UpdateEvent::OnPrereleaseAhead { official } => {
+                        updater::UpdateEvent::OnPrereleaseAhead { rollback } => {
                             let mut s = st.borrow_mut();
                             s.is_startup_check = false;
                             s.available_release = None;
@@ -709,13 +764,34 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
                             ui.set_update_has_dual_choice(false);
                             ui.set_update_is_commit_refresh(false);
                             ui.set_update_commit_detail("".into());
+                            ui.set_update_is_one_way(false);
+                            ui.set_update_one_way_lock_version("".into());
                             ui.set_update_channel_tab(1);
-                            if let Some(ref off) = official {
-                                ui.set_update_official_version(format!("v{}", off.version).into());
-                            } else {
-                                ui.set_update_official_version("".into());
-                            }
-                            s.rollback_release = official;
+                            s.rollback_release = match rollback {
+                                updater::RollbackState::Allowed(off) => {
+                                    ui.set_update_official_version(format!("v{}", off.version).into());
+                                    ui.set_update_rollback_blocked(false);
+                                    ui.set_update_rollback_lock_version("".into());
+                                    Some(off)
+                                }
+                                updater::RollbackState::Blocked {
+                                    official,
+                                    locked_at,
+                                } => {
+                                    ui.set_update_official_version(format!("v{}", official.version).into());
+                                    ui.set_update_rollback_blocked(true);
+                                    ui.set_update_rollback_lock_version(
+                                        updater::format_semver(locked_at).into(),
+                                    );
+                                    None
+                                }
+                                updater::RollbackState::None => {
+                                    ui.set_update_official_version("".into());
+                                    ui.set_update_rollback_blocked(false);
+                                    ui.set_update_rollback_lock_version("".into());
+                                    None
+                                }
+                            };
                             ui.set_update_status(8);
                         }
                         updater::UpdateEvent::DownloadProgress(p) => {
@@ -768,6 +844,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     updater::cleanup_old_binary();
     updater::write_installed_version();
+    updater::sync_compat_floor();
     std::thread::spawn(focus::FocusController::cleanup_stale);
 
     let instance_server = match single_instance::acquire() {
