@@ -2795,45 +2795,48 @@ export component AppWindow inherits Window {
 
                                         // Segmented channel switcher when both channels have relevant info
                                         if (update-status == 3 && update-has-dual-choice) || update-status == 7 || (update-status == 8 && update-official-version != ""): Rectangle {
-                                            height: 28px;
+                                            height: 30px;
                                             border-radius: 8px;
                                             background: c-bg;
                                             border-width: 1px;
                                             border-color: c-line;
                                             HorizontalLayout {
-                                                padding: 2px;
-                                                spacing: 2px;
+                                                padding: 3px;
+                                                spacing: 4px;
 
                                                 Rectangle {
-                                                    border-radius: 6px;
-                                                    background: update-channel-tab == 0 ? c-surface : transparent;
-                                                    border-width: update-channel-tab == 0 ? 1px : 0px;
-                                                    border-color: c-line;
-                                                    HorizontalLayout {
-                                                        padding-left: 10px;
-                                                        padding-right: 10px;
-                                                        Text {
-                                                            text: "Official";
-                                                            color: update-channel-tab == 0 ? c-text : c-muted;
-                                                            font-size: 11px;
-                                                            font-weight: update-channel-tab == 0 ? 600 : 500;
-                                                            vertical-alignment: center;
-                                                        }
+                                                    width: 72px;
+                                                    border-radius: 5px;
+                                                    background: update-channel-tab == 0 ? c-nav-active : (off-seg-touch.has-hover ? c-hover : transparent);
+                                                    animate background { duration: 140ms; easing: ease-out; }
+                                                    Text {
+                                                        text: "Official";
+                                                        color: update-channel-tab == 0 ? c-text : c-muted;
+                                                        font-size: 11px;
+                                                        font-weight: update-channel-tab == 0 ? 600 : 500;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
                                                     }
-                                                    TouchArea {
+                                                    off-seg-touch := TouchArea {
                                                         mouse-cursor: pointer;
                                                         clicked => { root.update-channel-tab = 0; }
                                                     }
                                                 }
 
                                                 Rectangle {
-                                                    border-radius: 6px;
-                                                    background: update-channel-tab == 1 ? c-surface : transparent;
-                                                    border-width: update-channel-tab == 1 ? 1px : 0px;
-                                                    border-color: c-line;
+                                                    width: 1px;
+                                                    height: 14px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    background: c-line;
+                                                }
+
+                                                Rectangle {
+                                                    width: 94px;
+                                                    border-radius: 5px;
+                                                    background: update-channel-tab == 1 ? c-nav-active : (pre-seg-touch.has-hover ? c-hover : transparent);
+                                                    animate background { duration: 140ms; easing: ease-out; }
                                                     HorizontalLayout {
-                                                        padding-left: 10px;
-                                                        padding-right: 10px;
+                                                        alignment: center;
                                                         spacing: 5px;
                                                         if (update-status == 3 && update-has-dual-choice) || update-status == 7: Rectangle {
                                                             width: 5px;
@@ -2850,7 +2853,7 @@ export component AppWindow inherits Window {
                                                             vertical-alignment: center;
                                                         }
                                                     }
-                                                    TouchArea {
+                                                    pre-seg-touch := TouchArea {
                                                         mouse-cursor: pointer;
                                                         clicked => { root.update-channel-tab = 1; }
                                                     }
