@@ -34,27 +34,15 @@ jobs:
           for TAG in $TAGS; do
             VER="${TAG#v}"
             OUT="/tmp/relnotes/${TAG}.md"
-            NOTES=$(awk -v ver="$VER" '
-              index($0, "## [" ver "]") == 1 { flag=1; next }
-              flag && /^## \[/ { exit }
-              flag { print }
-            ' CHANGELOG.md | sed '/./,$!d')
-
-            if [ -z "$NOTES" ]; then
-              echo "Skipping $TAG (no matching section in CHANGELOG.md)"
-              continue
-            fi
-
-            EXISTING_LOCK=$(gh release view "$TAG" --json body --jq '.body // ""' | grep -oE 'Rollback-Lock: `v[0-9]+\.[0-9]+\.[0-9]+`' | head -n1 || true)
-            {
-              if [ -n "$EXISTING_LOCK" ]; then
-                echo "\`${TAG}\` | Windows x64 | Linux x64 | macOS ARM64 | macOS Intel | Source Archive | ${EXISTING_LOCK}"
-              else
-                echo "\`${TAG}\` | Windows x64 | Linux x64 | macOS ARM64 | macOS Intel | Source Archive"
-              fi
-              echo ""
-              echo "$NOTES"
-            } > "$OUT"
+            EXISTING_LOCK=$(gh release view "$TAG" --json body --jq '.body // ""' | grep -oE 'Rollback-Lock: `v[0-9]+\.[0-9]+\.[0-9]+`' | head -n1 | sed -E 's/.*`(v[^`]+)`.*/\1/' || true)
+            python3 scripts/render_release_notes.py \
+              --version "$VER" \
+              --tag "$TAG" \
+              --repo "${{ github.repository }}" \
+              --rollback-lock "$EXISTING_LOCK" \
+              --prerelease false \
+              --include-macos true \
+              --out "$OUT"
 
             echo "Updating release notes for $TAG..."
             gh release edit "$TAG" --notes-file "$OUT"

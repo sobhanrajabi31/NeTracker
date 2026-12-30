@@ -17,6 +17,7 @@ on:
       - 'docs/**'
       - 'README.md'
       - 'README.fa.md'
+      - '.agents/**'
 
   pull_request:
 
@@ -489,30 +490,16 @@ jobs:
           openssl pkeyutl -sign -inkey /tmp/signing-key.pem -rawin -in release-assets/SHA256SUMS.txt -out release-assets/SHA256SUMS.txt.sig
           rm -f /tmp/signing-key.pem
 
-          NOTES=""
-          if [ -f CHANGELOG.md ]; then
-            NOTES=$(awk -v ver="$VERSION" '
-              index($0, "## [" ver "]") == 1 { flag=1; next }
-              flag && /^## \[/ { exit }
-              flag { print }
-            ' CHANGELOG.md | sed '/./,$!d')
-          fi
-
-          if [ -z "$NOTES" ]; then
-            NOTES=$(git log -n 10 --pretty=format:"- %s (%h)")
-          fi
-
-          {
-            if [ "$PRERELEASE" = "true" ]; then
-              echo "> **Test Pre-Release** | Branch: \`${BRANCH}\` | Commit: \`$(git rev-parse --short HEAD)\` | Rollback-Lock: \`v${MIN_ROLLBACK}\`"
-              echo ""
-            fi
-            echo "\`${TAG}\` | Windows x64 | Linux x64 | Source Archive | Rollback-Lock: \`v${MIN_ROLLBACK}\`"
-            echo ""
-            echo "> *(macOS builds attach automatically once macOS runners complete, or via \"Build & Attach macOS to Release\")*"
-            echo ""
-            echo "$NOTES"
-          } > release_notes.md
+          python3 scripts/render_release_notes.py \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --repo "${{ github.repository }}" \
+            --rollback-lock "v${MIN_ROLLBACK}" \
+            --prerelease "$PRERELEASE" \
+            --branch "$BRANCH" \
+            --commit "$(git rev-parse --short HEAD)" \
+            --include-macos false \
+            --out release_notes.md
 
       - name: Publish Tag & GitHub Release
         shell: bash
@@ -679,6 +666,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
       - name: Download macOS ARM64 artifact
         uses: actions/download-artifact@v7
         with:
@@ -740,21 +730,19 @@ jobs:
             checksum-dir/SHA256SUMS.txt.sig \
             --clobber
 
-          gh release view "$TAG" --json body --jq '.body' > current_notes.md
-          awk -v tag="$TAG" '
-            index($0, "`" tag "` ") == 1 {
-              if (match($0, /Rollback-Lock: `v[0-9]+\.[0-9]+\.[0-9]+`/)) {
-                lock = substr($0, RSTART, RLENGTH)
-                print "`" tag "` | Windows x64 | Linux x64 | macOS ARM64 | macOS Intel | Source Archive | " lock
-              } else {
-                print "`" tag "` | Windows x64 | Linux x64 | macOS ARM64 | macOS Intel | Source Archive"
-              }
-              next
-            }
-            index($0, "macOS builds attach automatically") > 0 { next }
-            index($0, "macOS builds deferred due to GitHub runner capacity") > 0 { next }
-            { print }
-          ' current_notes.md > updated_notes.md
+          gh release view "$TAG" --json body --jq '.body // ""' > current_notes.md
+          EXISTING_LOCK=$(grep -oE 'Rollback-Lock: `v[0-9]+\.[0-9]+\.[0-9]+`' current_notes.md | head -n1 | sed -E 's/.*`(v[^`]+)`.*/\1/' || true)
+          EXISTING_COMMIT=$(grep -oE 'Commit: `[0-9a-fA-F]+`' current_notes.md | head -n1 | sed -E 's/.*`([^`]+)`.*/\1/' || true)
+          python3 scripts/render_release_notes.py \
+            --version "${TAG#v}" \
+            --tag "$TAG" \
+            --repo "${{ github.repository }}" \
+            --rollback-lock "${EXISTING_LOCK:-v${{ needs.version.outputs.min_rollback }}}" \
+            --prerelease "${{ needs.version.outputs.prerelease }}" \
+            --branch "${{ github.ref_name }}" \
+            --commit "$EXISTING_COMMIT" \
+            --include-macos true \
+            --out updated_notes.md
           gh release edit "$TAG" --notes-file updated_notes.md
 
   cleanup:

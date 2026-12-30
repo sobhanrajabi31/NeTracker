@@ -234,21 +234,18 @@ jobs:
             checksum-dir/SHA256SUMS.txt.sig \
             --clobber
 
-          gh release view "$TAG" --json body --jq '.body' > current_notes.md
-          awk -v tag="$TAG" '
-            index($0, "`" tag "` ") == 1 {
-              if (match($0, /Rollback-Lock: `v[0-9]+\.[0-9]+\.[0-9]+`/)) {
-                lock = substr($0, RSTART, RLENGTH)
-                print "`" tag "` | Windows x64 | Linux x64 | macOS ARM64 | macOS Intel | Source Archive | " lock
-              } else {
-                print "`" tag "` | Windows x64 | Linux x64 | macOS ARM64 | macOS Intel | Source Archive"
-              }
-              next
-            }
-            index($0, "macOS builds attach automatically") > 0 { next }
-            index($0, "macOS builds deferred due to GitHub runner capacity") > 0 { next }
-            { print }
-          ' current_notes.md > updated_notes.md
+          gh release view "$TAG" --json body --jq '.body // ""' > current_notes.md
+          EXISTING_LOCK=$(grep -oE 'Rollback-Lock: `v[0-9]+\.[0-9]+\.[0-9]+`' current_notes.md | head -n1 | sed -E 's/.*`(v[^`]+)`.*/\1/' || true)
+          EXISTING_COMMIT=$(grep -oE 'Commit: `[0-9a-fA-F]+`' current_notes.md | head -n1 | sed -E 's/.*`([^`]+)`.*/\1/' || true)
+          python3 scripts/render_release_notes.py \
+            --version "${TAG#v}" \
+            --tag "$TAG" \
+            --repo "${{ github.repository }}" \
+            --rollback-lock "$EXISTING_LOCK" \
+            --prerelease "${{ needs.resolve.outputs.prerelease }}" \
+            --commit "$EXISTING_COMMIT" \
+            --include-macos true \
+            --out updated_notes.md
           gh release edit "$TAG" --notes-file updated_notes.md
 
   cleanup:

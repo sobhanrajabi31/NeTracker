@@ -4,6 +4,16 @@ All notable changes to NeTracker follow [Semantic Versioning](https://semver.org
 
 ## [0.5.0] - 2026-12-26
 
+### Highlights
+
+- **Verified Updates:** Updates are now cryptographically signed and checked automatically before installing, protecting against tampered downloads.
+- **Automatic Crash Recovery:** If a newly installed update fails to start, NeTracker automatically restores the previous working version.
+- **Quieter & Faster Background Behavior:** Removed fixed local network ports (no Windows Firewall prompts) and cached update checks so startup stays fast and avoids rate limits.
+- **Smoother Windows Updates:** The standalone updater can now update itself in place and retries automatically if Windows Defender briefly scans new files.
+- **Protected History & Settings:** Prevents accidental downgrades across incompatible data changes so saved usage stats and profiles stay safe.
+
+### Technical Changes
+
 - **Data-compatibility rollback lock (`Cargo.toml`, `build.rs`, `updater/build.rs`, `src/updater.rs`, `updater/src/main.rs`, `src/main.rs`, `ui/app.slint`):** Set `v0.5.0` as the new locked baseline (`lock_rollback = true`, `min_rollback_version = "0.5.0"`), compiled directly into both binaries with zero disk `.txt` files, enforce release `Rollback-Lock` metadata, silently omit all rollback UI/CLI options when locked, and warn before one-way upgrades.
 - **Range pre-release cleanup (`.github/workflows/build.yml`, `.github/workflows/sync-release-notes.yml`, `README.md`):** On official release publish, delete every pre-release and tag in `(prev_official, target_official]` **after** the official release succeeds (zero risk of losing pre-releases on publish failure), and preserve `Rollback-Lock` metadata when syncing release notes from `CHANGELOG.md`.
 - **Hardened IPC, caching, and download limits (`src/single_instance.rs`, `src/updater.rs`, `updater/src/main.rs`, `src/main.rs`, `Cargo.toml`, `build.rs`, `updater/build.rs`):** Replace the fixed loopback TCP port with a per-user Windows Named Pipe (`SY`/`BA`/`IU` SDDL) and `0600` Unix Domain Socket (`MSG_SHOW`, `MSG_PING`/`MSG_PONG`, `MSG_EXIT_FOR_UPDATE`), add `ETag`/`If-None-Match` (`304`) caching in `releases-cache.json` with a 30-minute startup cooldown and clear `403`/`429` rate-limit errors, expand release discovery to `per_page=100` (4 MB API cap) with `/releases/latest` fallback feeding into `effective_floor`, and make `max_asset_mb` configurable (`10..=2048`, default `100`) at build time.
