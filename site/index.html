@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" dir="ltr" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -21,6 +21,11 @@
         document.documentElement.setAttribute('data-theme', theme);
         var meta = document.getElementById('meta-theme-color');
         if (meta) meta.setAttribute('content', theme === 'light' ? '#F5F7F6' : '#0D1012');
+
+        var savedLang = localStorage.getItem('netracker_lang');
+        var lang = (savedLang === 'fa' || savedLang === 'en') ? savedLang : 'en';
+        document.documentElement.setAttribute('lang', lang);
+        document.documentElement.setAttribute('dir', lang === 'fa' ? 'rtl' : 'ltr');
       } catch (_) {}
     })();
   </script>
@@ -41,14 +46,15 @@
       </a>
 
       <nav class="nav" aria-label="Primary">
-        <a href="#overview">Overview</a>
-        <a href="#focus">Focus Mode</a>
-        <a href="#install">Install</a>
-        <a href="#security">Security</a>
+        <a href="#overview" data-i18n="navOverview">Overview</a>
+        <a href="#focus" data-i18n="navFocus">Focus Mode</a>
+        <a href="#install" data-i18n="navInstall">Install</a>
+        <a href="#security" data-i18n="navSecurity">Security</a>
       </nav>
 
       <div class="topbar-actions">
         <a class="nav-repo" href="https://github.com/sobhanrajabi31/NeTracker" target="_blank" rel="noopener">GitHub</a>
+        <button type="button" class="theme-btn" id="lang-toggle" aria-label="Switch language">فارسی</button>
         <button type="button" class="theme-btn" id="theme-toggle" aria-label="Switch color theme">
           <span class="theme-label" id="theme-label">Light</span>
         </button>
@@ -60,9 +66,9 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <p class="hero-version">Latest official release <code id="hero-version-tag">v{{VERSION}}</code></p>
-          <h1>See where your data goes.</h1>
-          <p class="hero-lead">
+          <p class="hero-version"><span data-i18n="latestLabel">Latest official release</span> <code id="hero-version-tag">v{{VERSION}}</code></p>
+          <h1 data-i18n="heroTitle">See where your data goes.</h1>
+          <p class="hero-lead" data-i18n="heroLead">
             A lightweight, privacy-first network monitor built in pure Rust with native Slint UI.
             Track live per-application traffic on Windows, Linux, and macOS, and shut down silent
             background downloads while you game with Windows Focus Mode.
@@ -72,77 +78,79 @@
             <a class="btn btn-primary" id="primary-download" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">
               <span id="primary-download-label">Download v{{VERSION}}</span>
             </a>
-            <a class="btn btn-secondary" href="https://github.com/sobhanrajabi31/NeTracker/releases" target="_blank" rel="noopener">All releases</a>
+            <a class="btn btn-secondary" href="https://github.com/sobhanrajabi31/NeTracker/releases" target="_blank" rel="noopener" data-i18n="allReleases">All releases</a>
           </div>
 
           <p class="hero-meta">
-            <span>MIT License</span>
-            <span>No WebView2 or Electron</span>
-            <span>Zero telemetry</span>
+            <span data-i18n="metaMit">MIT License</span>
+            <span data-i18n="metaNative">No WebView2 or Electron</span>
+            <span data-i18n="metaZero">Zero telemetry</span>
           </p>
         </div>
 
-        <div class="sim-frame" aria-label="Interactive NeTracker telemetry simulator">
-          <div class="sim-titlebar">
-            <div class="sim-title-left">
-              <span class="sim-dot" aria-hidden="true"></span>
-              <span class="sim-title">NeTracker</span>
-              <span class="sim-mode-tag" id="sim-mode-tag">Live monitor</span>
+        <div class="sim-stage" id="sim-stage">
+          <div class="sim-frame" id="sim-frame" dir="ltr" aria-label="Interactive NeTracker telemetry simulator">
+            <div class="sim-titlebar">
+              <div class="sim-title-left">
+                <span class="sim-dot" aria-hidden="true"></span>
+                <span class="sim-title">NeTracker</span>
+                <span class="sim-mode-tag" id="sim-mode-tag">Live monitor</span>
+              </div>
+              <button type="button" class="sim-focus-toggle" id="sim-focus-btn" role="switch" aria-checked="false">
+                <span class="sim-focus-text">Focus Mode</span>
+                <span class="sim-track" aria-hidden="true"><span class="sim-thumb"></span></span>
+              </button>
             </div>
-            <button type="button" class="sim-focus-toggle" id="sim-focus-btn" role="switch" aria-checked="false">
-              <span class="sim-focus-text">Focus Mode</span>
-              <span class="sim-track" aria-hidden="true"><span class="sim-thumb"></span></span>
-            </button>
-          </div>
 
-          <div class="sim-metrics">
-            <div class="sim-metric">
-              <span class="sim-metric-label">Receiving</span>
-              <strong class="sim-metric-val rx" id="sim-rx-rate">4.8 MB/s</strong>
+            <div class="sim-metrics">
+              <div class="sim-metric">
+                <span class="sim-metric-label">Receiving</span>
+                <strong class="sim-metric-val rx" id="sim-rx-rate">4.8 MB/s</strong>
+              </div>
+              <div class="sim-metric">
+                <span class="sim-metric-label">Sending</span>
+                <strong class="sim-metric-val tx" id="sim-tx-rate">612 KB/s</strong>
+              </div>
+              <div class="sim-metric">
+                <span class="sim-metric-label">Game ping</span>
+                <strong class="sim-metric-val" id="sim-ping">142 ms</strong>
+              </div>
             </div>
-            <div class="sim-metric">
-              <span class="sim-metric-label">Sending</span>
-              <strong class="sim-metric-val tx" id="sim-tx-rate">612 KB/s</strong>
-            </div>
-            <div class="sim-metric">
-              <span class="sim-metric-label">Game ping</span>
-              <strong class="sim-metric-val" id="sim-ping">142 ms</strong>
-            </div>
-          </div>
 
-          <div class="sim-canvas-wrap">
-            <canvas id="telemetry-canvas" width="520" height="150" aria-label="Simulated 60 second download and upload chart"></canvas>
-            <div class="sim-axis">
-              <span>60s ago</span>
-              <span id="sim-peak">Peak 6.4 MB/s</span>
-              <span>Now</span>
+            <div class="sim-canvas-wrap">
+              <canvas id="telemetry-canvas" width="520" height="150" aria-label="Simulated 60 second download and upload chart"></canvas>
+              <div class="sim-axis">
+                <span>60s ago</span>
+                <span id="sim-peak">Peak 6.4 MB/s</span>
+                <span>Now</span>
+              </div>
             </div>
-          </div>
 
-          <div class="sim-apps" id="sim-apps" aria-live="polite">
-            <div class="sim-app-row" data-app="cs2">
-              <span class="sim-app-name">Counter-Strike 2</span>
-              <span class="sim-app-tag allowed" id="tag-cs2">Active profile</span>
-              <span class="sim-app-rate" id="rate-cs2">148 KB/s</span>
+            <div class="sim-apps" id="sim-apps" aria-live="polite">
+              <div class="sim-app-row" data-app="cs2">
+                <span class="sim-app-name">Counter-Strike 2</span>
+                <span class="sim-app-tag allowed" id="tag-cs2">Active profile</span>
+                <span class="sim-app-rate" id="rate-cs2">148 KB/s</span>
+              </div>
+              <div class="sim-app-row" data-app="discord">
+                <span class="sim-app-name">Discord</span>
+                <span class="sim-app-tag shared" id="tag-discord">Always Allowed</span>
+                <span class="sim-app-rate" id="rate-discord">92 KB/s</span>
+              </div>
+              <div class="sim-app-row" data-app="wu">
+                <span class="sim-app-name">Windows Update</span>
+                <span class="sim-app-tag bg" id="tag-wu">Background</span>
+                <span class="sim-app-rate" id="rate-wu">3.2 MB/s</span>
+              </div>
+              <div class="sim-app-row" data-app="onedrive">
+                <span class="sim-app-name">OneDrive</span>
+                <span class="sim-app-tag bg" id="tag-onedrive">Background</span>
+                <span class="sim-app-rate" id="rate-onedrive">1.4 MB/s</span>
+              </div>
             </div>
-            <div class="sim-app-row" data-app="discord">
-              <span class="sim-app-name">Discord</span>
-              <span class="sim-app-tag shared" id="tag-discord">Always Allowed</span>
-              <span class="sim-app-rate" id="rate-discord">92 KB/s</span>
-            </div>
-            <div class="sim-app-row" data-app="wu">
-              <span class="sim-app-name">Windows Update</span>
-              <span class="sim-app-tag bg" id="tag-wu">Background</span>
-              <span class="sim-app-rate" id="rate-wu">3.2 MB/s</span>
-            </div>
-            <div class="sim-app-row" data-app="onedrive">
-              <span class="sim-app-name">OneDrive</span>
-              <span class="sim-app-tag bg" id="tag-onedrive">Background</span>
-              <span class="sim-app-rate" id="rate-onedrive">1.4 MB/s</span>
-            </div>
-          </div>
 
-          <p class="sim-caption">Interactive preview: toggle Focus Mode above to simulate WFP blocking background traffic.</p>
+            <p class="sim-caption" id="sim-caption" data-i18n="simCaption">Interactive preview: move your cursor to tilt or toggle Focus Mode to simulate WFP blocking background traffic.</p>
+          </div>
         </div>
       </div>
     </section>
@@ -151,25 +159,25 @@
       <div class="container">
         <figure class="preview-figure">
           <img src="assets/preview.jpg" alt="NeTracker light and dark mode desktop interface showing live bandwidth graph and per-application rows" loading="lazy" width="1600" height="900">
-          <figcaption>NeTracker desktop interface in both light and dark modes, rendered natively with Slint 1.9.</figcaption>
+          <figcaption data-i18n="previewCaption">NeTracker desktop interface in both light and dark modes, rendered natively with Slint 1.9.</figcaption>
         </figure>
 
         <div class="ledger-grid">
           <div class="ledger-cell">
-            <h2>Pure Rust and native Slint UI</h2>
-            <p>Compiles to a compact standalone binary with no WebView2, WebKitGTK, Electron runtime, or background daemon. Monitoring starts with the window and stops cleanly on exit.</p>
+            <h2 data-i18n="cap1Title">Pure Rust and native Slint UI</h2>
+            <p data-i18n="cap1Body">Compiles to a compact standalone binary with no WebView2, WebKitGTK, Electron runtime, or background daemon. Monitoring starts with the window and stops cleanly on exit.</p>
           </div>
           <div class="ledger-cell">
-            <h2>Per-application traffic attribution</h2>
-            <p>Reads real-time download and upload counters per executable using native OS backends: Windows ETW, Linux NetHogs, and macOS nettop. History stays strictly local on disk.</p>
+            <h2 data-i18n="cap2Title">Per-application traffic attribution</h2>
+            <p data-i18n="cap2Body">Reads real-time download and upload counters per executable using native OS backends: Windows ETW, Linux NetHogs, and macOS nettop. History stays strictly local on disk.</p>
           </div>
           <div class="ledger-cell">
-            <h2>Crash-safe Windows Focus Mode</h2>
-            <p>Uses dynamic Windows Filtering Platform (WFP) sessions to block non-essential apps so only your active game profile and shared Always Allowed apps can open new connections.</p>
+            <h2 data-i18n="cap3Title">Crash-safe Windows Focus Mode</h2>
+            <p data-i18n="cap3Body">Uses dynamic Windows Filtering Platform (WFP) sessions to block non-essential apps so only your active game profile and shared Always Allowed apps can open new connections.</p>
           </div>
           <div class="ledger-cell">
-            <h2>Signed cross-platform auto-updater</h2>
-            <p>Ships a dual-mode standalone updater verified with Ed25519 signatures and constant-time SHA-256 checksums, plus post-launch health checks with automatic rollback on crash.</p>
+            <h2 data-i18n="cap4Title">Signed cross-platform auto-updater</h2>
+            <p data-i18n-html="cap4Body">Ships a dual-mode standalone updater verified with Ed25519 signatures and constant-time SHA-256 checksums, plus post-launch health checks with automatic rollback on crash. Built with our open-source <a class="inline-link" href="https://github.com/sobhanrajabi31/cross-platform-updater-skill" target="_blank" rel="noopener">cross-platform-updater-skill</a>.</p>
           </div>
         </div>
       </div>
@@ -178,28 +186,28 @@
     <section class="section" id="focus">
       <div class="container focus-grid">
         <div class="focus-copy">
-          <h2>Focus Mode priority tiers</h2>
-          <p>
+          <h2 data-i18n="focusTitle">Focus Mode priority tiers</h2>
+          <p data-i18n="focusP1">
             Windows updaters, cloud sync clients, and launchers frequently consume bandwidth silently.
             Create a profile per game (or auto-scan a game folder to rank every executable top-down by
-            directory depth) and keep voice tools in the shared <strong>Always Allowed</strong> list.
+            directory depth) and keep voice tools in the shared Always Allowed list.
           </p>
-          <p>
+          <p data-i18n-html="focusP2">
             Every active profile app strictly outranks Always Allowed using RAM-only
             <code>ActiveStore</code> QoS policies with zero speed throttling.
           </p>
           <dl class="focus-notes">
             <div>
-              <dt>New connections only</dt>
-              <dd>WFP blocks new outbound connections. Already-open TCP downloads may continue until closed, so close heavy apps before enabling Focus Mode.</dd>
+              <dt data-i18n="fn1Title">New connections only</dt>
+              <dd data-i18n="fn1Body">WFP blocks new outbound connections. Already-open TCP downloads may continue until closed, so close heavy apps before enabling Focus Mode.</dd>
             </div>
             <div>
-              <dt>Outbound QoS scope</dt>
-              <dd>DSCP tagging applies only to upload traffic and helps on WMM Wi-Fi or QoS-capable routers. Inbound shaping requires a signed kernel driver and is outside current scope.</dd>
+              <dt data-i18n="fn2Title">Outbound QoS scope</dt>
+              <dd data-i18n="fn2Body">DSCP tagging applies only to upload traffic and helps on WMM Wi-Fi or QoS-capable routers. Inbound shaping requires a signed kernel driver and is outside current scope.</dd>
             </div>
             <div>
-              <dt>Automatic crash recovery</dt>
-              <dd><code>FWPM_SESSION_FLAG_DYNAMIC</code>, RAM-only QoS rules, and ETW error 183 recovery restore networking and monitoring immediately after exit or Task Manager kill.</dd>
+              <dt data-i18n="fn3Title">Automatic crash recovery</dt>
+              <dd data-i18n-html="fn3Body"><code>FWPM_SESSION_FLAG_DYNAMIC</code>, RAM-only QoS rules, and ETW error 183 recovery restore networking and monitoring immediately after exit or Task Manager kill.</dd>
             </div>
           </dl>
         </div>
@@ -207,31 +215,31 @@
         <div class="tier-ladder" aria-label="QoS DSCP priority ladder">
           <div class="tier-row tier-primary">
             <div class="tier-head">
-              <strong>Active Game Profile</strong>
+              <strong data-i18n="tier1Title">Active Game Profile</strong>
               <code>DSCP 46 / 40 / 34 / 30</code>
             </div>
-            <p>Highest outbound priority for the currently selected game or app profile.</p>
+            <p data-i18n="tier1Body">Highest outbound priority for the currently selected game or app profile.</p>
           </div>
           <div class="tier-row tier-shared">
             <div class="tier-head">
-              <strong>Always Allowed Tier</strong>
+              <strong data-i18n="tier2Title">Always Allowed Tier</strong>
               <code>DSCP 26 / 18 / 14 / 10</code>
             </div>
-            <p>Shared across every profile for Discord, TeamSpeak, and voice utilities.</p>
+            <p data-i18n="tier2Body">Shared across every profile for Discord, TeamSpeak, and voice utilities.</p>
           </div>
           <div class="tier-row tier-core">
             <div class="tier-head">
-              <strong>Core Network Services</strong>
-              <code>Permitted</code>
+              <strong data-i18n="tier3Title">Core Network Services</strong>
+              <code data-i18n="tier3Code">Permitted</code>
             </div>
-            <p>Loopback, DNS/DoT, DHCP, ICMPv4/ICMPv6 (Path MTU), and Dnscache stay open so downloads never hang.</p>
+            <p data-i18n="tier3Body">Loopback, DNS/DoT, DHCP, ICMPv4/ICMPv6 (Path MTU), and Dnscache stay open so downloads never hang.</p>
           </div>
           <div class="tier-row tier-blocked">
             <div class="tier-head">
-              <strong>All Other Applications</strong>
-              <code>Blocked by WFP</code>
+              <strong data-i18n="tier4Title">All Other Applications</strong>
+              <code data-i18n="tier4Code">Blocked by WFP</code>
             </div>
-            <p>Silent background updaters, sync clients, and Windows Update cannot open new connections.</p>
+            <p data-i18n="tier4Body">Silent background updaters, sync clients, and Windows Update cannot open new connections.</p>
           </div>
         </div>
       </div>
@@ -240,7 +248,7 @@
     <section class="section" id="install">
       <div class="container">
         <div class="section-head">
-          <h2>Install NeTracker</h2>
+          <h2 data-i18n="installTitle">Install NeTracker</h2>
           <span class="section-sub">Release v{{VERSION}} ({{RELEASE_DATE}})</span>
         </div>
 
@@ -251,19 +259,19 @@
         </div>
 
         <div class="tab-panel active" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows">
-          <p>Download and extract the portable archive. No installer or WebView2 runtime is required. Right-click <code>NeTracker.exe</code> and choose <strong>Run as administrator</strong> if ETW monitoring or Focus Mode needs elevation.</p>
+          <p data-i18n-html="winDesc">Download and extract the portable archive. No installer or WebView2 runtime is required. Right-click <code>NeTracker.exe</code> and choose <strong>Run as administrator</strong> if ETW monitoring or Focus Mode needs elevation.</p>
           <div class="install-actions">
-            <a class="btn btn-primary" data-asset="windows" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">Download NeTracker-Windows-x64.zip</a>
-            <span class="install-note">Includes <code>NeTracker.exe</code> and <code>NeTracker-Updater.exe</code></span>
+            <a class="btn btn-primary" data-asset="windows" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest" data-i18n="winDl">Download NeTracker-Windows-x64.zip</a>
+            <span class="install-note" data-i18n-html="winNote">Includes <code>NeTracker.exe</code> and <code>NeTracker-Updater.exe</code></span>
           </div>
         </div>
 
         <div class="tab-panel" role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" hidden>
-          <p>Install <code>nethogs</code> and grant packet-capture capabilities so NeTracker runs without <code>sudo</code>, then extract the archive.</p>
+          <p data-i18n-html="linuxDesc">Install <code>nethogs</code> and grant packet-capture capabilities so NeTracker runs without <code>sudo</code>, then extract the archive.</p>
           <div class="code-box">
             <div class="code-head">
               <span>Ubuntu / Debian</span>
-              <button type="button" class="copy-btn" data-copy-target="cmd-linux">Copy</button>
+              <button type="button" class="copy-btn" data-copy-target="cmd-linux" data-i18n="copyBtn">Copy</button>
             </div>
             <pre id="cmd-linux">sudo apt update && sudo apt install -y nethogs
 sudo setcap "cap_net_admin,cap_net_raw+ep" "$(which nethogs)"
@@ -273,24 +281,24 @@ chmod +x ~/.local/share/netracker/NeTracker ~/.local/share/netracker/NeTracker-U
 ~/.local/share/netracker/NeTracker</pre>
           </div>
           <div class="install-actions">
-            <a class="btn btn-primary" data-asset="linux" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">Download NeTracker-Linux-x64.tar.gz</a>
+            <a class="btn btn-primary" data-asset="linux" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest" data-i18n="linuxDl">Download NeTracker-Linux-x64.tar.gz</a>
           </div>
         </div>
 
         <div class="tab-panel" role="tabpanel" id="panel-macos" aria-labelledby="tab-macos" hidden>
-          <p>Builds are ad-hoc signed rather than notarized. Move <code>NeTracker.app</code> into <code>/Applications</code> and clear the Gatekeeper quarantine flag before opening.</p>
+          <p data-i18n-html="macDesc">Builds are ad-hoc signed rather than notarized. Move <code>NeTracker.app</code> into <code>/Applications</code> and clear the Gatekeeper quarantine flag before opening.</p>
           <div class="code-box">
             <div class="code-head">
               <span>macOS Terminal</span>
-              <button type="button" class="copy-btn" data-copy-target="cmd-macos">Copy</button>
+              <button type="button" class="copy-btn" data-copy-target="cmd-macos" data-i18n="copyBtn">Copy</button>
             </div>
             <pre id="cmd-macos">unzip ~/Downloads/NeTracker-macOS-*.zip -d /Applications
 xattr -dr com.apple.quarantine /Applications/NeTracker.app
 open /Applications/NeTracker.app</pre>
           </div>
           <div class="install-actions">
-            <a class="btn btn-primary" data-asset="macos-arm64" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">Download Apple Silicon (ARM64)</a>
-            <a class="btn btn-secondary" data-asset="macos-intel" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">Download Intel (x64)</a>
+            <a class="btn btn-primary" data-asset="macos-arm64" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest" data-i18n="macArmDl">Download Apple Silicon (ARM64)</a>
+            <a class="btn btn-secondary" data-asset="macos-intel" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest" data-i18n="macIntelDl">Download Intel (x64)</a>
           </div>
         </div>
 
@@ -298,30 +306,30 @@ open /Applications/NeTracker.app</pre>
           <table class="data-table">
             <thead>
               <tr>
-                <th>Platform</th>
-                <th>Monitoring backend</th>
-                <th>Requirements</th>
-                <th>Auto-updater</th>
+                <th data-i18n="thPlatform">Platform</th>
+                <th data-i18n="thBackend">Monitoring backend</th>
+                <th data-i18n="thReqs">Requirements</th>
+                <th data-i18n="thUpdater">Auto-updater</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td>Windows x64</td>
                 <td><code>ETW</code> + <code>WFP</code> Focus Mode</td>
-                <td>Windows 10/11 (Admin for ETW / Focus)</td>
+                <td data-i18n="reqWin">Windows 10/11 (Admin for ETW / Focus)</td>
                 <td><code>NeTracker-Updater.exe</code></td>
               </tr>
               <tr>
                 <td>Linux x64</td>
                 <td><code>NetHogs</code></td>
-                <td><code>nethogs</code> with <code>cap_net_admin,cap_net_raw</code></td>
+                <td data-i18n-html="reqLinux"><code>nethogs</code> with <code>cap_net_admin,cap_net_raw</code></td>
                 <td><code>NeTracker-Updater</code></td>
               </tr>
               <tr>
                 <td>macOS ARM64 / Intel</td>
                 <td><code>nettop</code></td>
-                <td>macOS 12+ (clear quarantine flag)</td>
-                <td>Bundled inside <code>.app</code></td>
+                <td data-i18n="reqMac">macOS 12+ (clear quarantine flag)</td>
+                <td data-i18n-html="updMac">Bundled inside <code>.app</code></td>
               </tr>
             </tbody>
           </table>
@@ -332,42 +340,46 @@ open /Applications/NeTracker.app</pre>
     <section class="section" id="security">
       <div class="container">
         <div class="section-head">
-          <h2>Security and privacy guarantees</h2>
-          <span class="section-sub">Verifiable on every release</span>
+          <h2 data-i18n="secTitle">Security and privacy guarantees</h2>
+          <span class="section-sub" data-i18n="secSub">Verifiable on every release</span>
         </div>
 
         <div class="table-wrap">
           <table class="data-table kv-table">
             <tbody>
               <tr>
-                <th>Data collection</th>
-                <td>Zero telemetry, analytics, crash reporting, or cloud sync. All daily usage totals stay in the local user data folder.</td>
+                <th data-i18n="sec1Key">Data collection</th>
+                <td data-i18n="sec1Val">Zero telemetry, analytics, crash reporting, or cloud sync. All daily usage totals stay in the local user data folder.</td>
               </tr>
               <tr>
-                <th>Ed25519 release signing</th>
+                <th data-i18n="sec2Key">Ed25519 release signing</th>
                 <td>
-                  Every release ships <code>SHA256SUMS.txt.sig</code> signed in CI and verified against this compiled public key before parsing checksums:
+                  <span data-i18n-html="sec2Val">Every release ships <code>SHA256SUMS.txt.sig</code> signed in CI and verified against this compiled public key before parsing checksums:</span>
                   <div class="key-row">
                     <code class="pubkey" id="ed25519-key">{{PUBKEY}}</code>
-                    <button type="button" class="copy-btn" data-copy-target="ed25519-key">Copy key</button>
+                    <button type="button" class="copy-btn" data-copy-target="ed25519-key" data-i18n="copyKey">Copy key</button>
                   </div>
                 </td>
               </tr>
               <tr>
-                <th>Local IPC isolation</th>
-                <td>Single-instance wake and graceful update handoff use a per-user Windows Named Pipe (<code>SY</code>/<code>BA</code>/<code>IU</code> SDDL) or a <code>0600</code> Unix Domain Socket. No fixed TCP port is opened.</td>
+                <th data-i18n="sec3Key">Local IPC isolation</th>
+                <td data-i18n-html="sec3Val">Single-instance wake and graceful update handoff use a per-user Windows Named Pipe (<code>SY</code>/<code>BA</code>/<code>IU</code> SDDL) or a <code>0600</code> Unix Domain Socket. No fixed TCP port is opened.</td>
               </tr>
               <tr>
-                <th>Token handoff</th>
-                <td>The 128-bit per-process <code>exit_for_update</code> token is transmitted over piped <code>stdin</code> (<code>--token-stdin</code>) rather than CLI arguments, keeping it hidden from process lists.</td>
+                <th data-i18n="sec4Key">Token handoff</th>
+                <td data-i18n-html="sec4Val">The 128-bit per-process <code>exit_for_update</code> token is transmitted over piped <code>stdin</code> (<code>--token-stdin</code>) rather than CLI arguments, keeping it hidden from process lists.</td>
               </tr>
               <tr>
-                <th>Rollback lock</th>
-                <td>Data compatibility floors are compiled directly into both binaries and stamped in release metadata. No user-editable lock file exists on disk.</td>
+                <th data-i18n="sec5Key">Rollback lock</th>
+                <td data-i18n="sec5Val">Data compatibility floors are compiled directly into both binaries and stamped in release metadata. No user-editable lock file exists on disk.</td>
               </tr>
               <tr>
-                <th>Safe replacement</th>
-                <td>Downloads stream in 64 KB chunks with size limits and constant-time SHA-256 verification. Silent updates verify IPC health after launch and automatically roll back on startup crash.</td>
+                <th data-i18n="sec6Key">Safe replacement</th>
+                <td data-i18n="sec6Val">Downloads stream in 64 KB chunks with size limits and constant-time SHA-256 verification. Silent updates verify IPC health after launch and automatically roll back on startup crash.</td>
+              </tr>
+              <tr>
+                <th data-i18n="sec7Key">Updater architecture</th>
+                <td data-i18n-html="sec7Val">Built using our reusable open-source blueprint: <a class="inline-link" href="https://github.com/sobhanrajabi31/cross-platform-updater-skill" target="_blank" rel="noopener">cross-platform-updater-skill</a>.</td>
               </tr>
             </tbody>
           </table>
@@ -378,12 +390,13 @@ open /Applications/NeTracker.app</pre>
 
   <footer class="footer">
     <div class="container footer-inner">
-      <span>NeTracker v{{VERSION}} (MIT License)</span>
+      <span data-i18n="footerCopy">NeTracker v{{VERSION}} (MIT License)</span>
       <div class="footer-links">
-        <a href="https://github.com/sobhanrajabi31/NeTracker" target="_blank" rel="noopener">Source</a>
-        <a href="https://github.com/sobhanrajabi31/NeTracker/releases" target="_blank" rel="noopener">Releases</a>
-        <a href="https://github.com/sobhanrajabi31/NeTracker/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
-        <a href="https://github.com/sobhanrajabi31/NeTracker/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+        <a href="https://github.com/sobhanrajabi31/NeTracker" target="_blank" rel="noopener" data-i18n="footSource">Source</a>
+        <a href="https://github.com/sobhanrajabi31/NeTracker/releases" target="_blank" rel="noopener" data-i18n="footReleases">Releases</a>
+        <a href="https://github.com/sobhanrajabi31/NeTracker/blob/main/CHANGELOG.md" target="_blank" rel="noopener" data-i18n="footChangelog">Changelog</a>
+        <a href="https://github.com/sobhanrajabi31/cross-platform-updater-skill" target="_blank" rel="noopener" data-i18n="footUpdaterSkill">Updater Skill</a>
+        <a href="https://github.com/sobhanrajabi31/NeTracker/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="footLicense">License</a>
       </div>
     </div>
   </footer>

@@ -1,15 +1,208 @@
 (function () {
   const REPO = 'sobhanrajabi31/NeTracker';
+  const SKILL_URL = 'https://github.com/sobhanrajabi31/cross-platform-updater-skill';
   const RELEASE_BASE = `https://github.com/${REPO}/releases/latest/download/`;
+
+  // ---------- i18n Dictionary (EN / FA) ----------
+  const I18N = {
+    en: {
+      docTitle: 'NeTracker - See where your data goes',
+      navOverview: 'Overview',
+      navFocus: 'Focus Mode',
+      navInstall: 'Install',
+      navSecurity: 'Security',
+      langSwitch: 'فارسی',
+      themeLight: 'Light',
+      themeDark: 'Dark',
+      latestLabel: 'Latest official release',
+      heroTitle: 'See where your data goes.',
+      heroLead: 'A lightweight, privacy-first network monitor built in pure Rust with native Slint UI. Track live per-application traffic on Windows, Linux, and macOS, and shut down silent background downloads while you game with Windows Focus Mode.',
+      allReleases: 'All releases',
+      metaMit: 'MIT License',
+      metaNative: 'No WebView2 or Electron',
+      metaZero: 'Zero telemetry',
+      simCaption: 'Interactive preview: move your cursor to tilt or toggle Focus Mode to simulate WFP blocking background traffic.',
+      previewCaption: 'NeTracker desktop interface in both light and dark modes, rendered natively with Slint 1.9.',
+      cap1Title: 'Pure Rust and native Slint UI',
+      cap1Body: 'Compiles to a compact standalone binary with no WebView2, WebKitGTK, Electron runtime, or background daemon. Monitoring starts with the window and stops cleanly on exit.',
+      cap2Title: 'Per-application traffic attribution',
+      cap2Body: 'Reads real-time download and upload counters per executable using native OS backends: Windows ETW, Linux NetHogs, and macOS nettop. History stays strictly local on disk.',
+      cap3Title: 'Crash-safe Windows Focus Mode',
+      cap3Body: 'Uses dynamic Windows Filtering Platform (WFP) sessions to block non-essential apps so only your active game profile and shared Always Allowed apps can open new connections.',
+      cap4Title: 'Signed cross-platform auto-updater',
+      cap4Body: `Ships a dual-mode standalone updater verified with Ed25519 signatures and constant-time SHA-256 checksums, plus post-launch health checks with automatic rollback on crash. Built with our open-source <a class="inline-link" href="${SKILL_URL}" target="_blank" rel="noopener">cross-platform-updater-skill</a>.`,
+      focusTitle: 'Focus Mode priority tiers',
+      focusP1: 'Windows updaters, cloud sync clients, and launchers frequently consume bandwidth silently. Create a profile per game (or auto-scan a game folder to rank every executable top-down by directory depth) and keep voice tools in the shared Always Allowed list.',
+      focusP2: 'Every active profile app strictly outranks Always Allowed using RAM-only <code>ActiveStore</code> QoS policies with zero speed throttling.',
+      fn1Title: 'New connections only',
+      fn1Body: 'WFP blocks new outbound connections. Already-open TCP downloads may continue until closed, so close heavy apps before enabling Focus Mode.',
+      fn2Title: 'Outbound QoS scope',
+      fn2Body: 'DSCP tagging applies only to upload traffic and helps on WMM Wi-Fi or QoS-capable routers. Inbound shaping requires a signed kernel driver and is outside current scope.',
+      fn3Title: 'Automatic crash recovery',
+      fn3Body: '<code>FWPM_SESSION_FLAG_DYNAMIC</code>, RAM-only QoS rules, and ETW error 183 recovery restore networking and monitoring immediately after exit or Task Manager kill.',
+      tier1Title: 'Active Game Profile',
+      tier1Body: 'Highest outbound priority for the currently selected game or app profile.',
+      tier2Title: 'Always Allowed Tier',
+      tier2Body: 'Shared across every profile for Discord, TeamSpeak, and voice utilities.',
+      tier3Title: 'Core Network Services',
+      tier3Code: 'Permitted',
+      tier3Body: 'Loopback, DNS/DoT, DHCP, ICMPv4/ICMPv6 (Path MTU), and Dnscache stay open so downloads never hang.',
+      tier4Title: 'All Other Applications',
+      tier4Code: 'Blocked by WFP',
+      tier4Body: 'Silent background updaters, sync clients, and Windows Update cannot open new connections.',
+      installTitle: 'Install NeTracker',
+      winDesc: 'Download and extract the portable archive. No installer or WebView2 runtime is required. Right-click <code>NeTracker.exe</code> and choose <strong>Run as administrator</strong> if ETW monitoring or Focus Mode needs elevation.',
+      winDl: 'Download NeTracker-Windows-x64.zip',
+      winNote: 'Includes <code>NeTracker.exe</code> and <code>NeTracker-Updater.exe</code>',
+      linuxDesc: 'Install <code>nethogs</code> and grant packet-capture capabilities so NeTracker runs without <code>sudo</code>, then extract the archive.',
+      linuxDl: 'Download NeTracker-Linux-x64.tar.gz',
+      macDesc: 'Builds are ad-hoc signed rather than notarized. Move <code>NeTracker.app</code> into <code>/Applications</code> and clear the Gatekeeper quarantine flag before opening.',
+      macArmDl: 'Download Apple Silicon (ARM64)',
+      macIntelDl: 'Download Intel (x64)',
+      copyBtn: 'Copy',
+      copyKey: 'Copy key',
+      toastCopied: 'Copied to clipboard',
+      toastCopyFail: 'Copy failed',
+      thPlatform: 'Platform',
+      thBackend: 'Monitoring backend',
+      thReqs: 'Requirements',
+      thUpdater: 'Auto-updater',
+      reqWin: 'Windows 10/11 (Admin for ETW / Focus)',
+      reqLinux: '<code>nethogs</code> with <code>cap_net_admin,cap_net_raw</code>',
+      reqMac: 'macOS 12+ (clear quarantine flag)',
+      updMac: 'Bundled inside <code>.app</code>',
+      secTitle: 'Security and privacy guarantees',
+      secSub: 'Verifiable on every release',
+      sec1Key: 'Data collection',
+      sec1Val: 'Zero telemetry, analytics, crash reporting, or cloud sync. All daily usage totals stay in the local user data folder.',
+      sec2Key: 'Ed25519 release signing',
+      sec2Val: 'Every release ships <code>SHA256SUMS.txt.sig</code> signed in CI and verified against this compiled public key before parsing checksums:',
+      sec3Key: 'Local IPC isolation',
+      sec3Val: 'Single-instance wake and graceful update handoff use a per-user Windows Named Pipe (<code>SY</code>/<code>BA</code>/<code>IU</code> SDDL) or a <code>0600</code> Unix Domain Socket. No fixed TCP port is opened.',
+      sec4Key: 'Token handoff',
+      sec4Val: 'The 128-bit per-process <code>exit_for_update</code> token is transmitted over piped <code>stdin</code> (<code>--token-stdin</code>) rather than CLI arguments, keeping it hidden from process lists.',
+      sec5Key: 'Rollback lock',
+      sec5Val: 'Data compatibility floors are compiled directly into both binaries and stamped in release metadata. No user-editable lock file exists on disk.',
+      sec6Key: 'Safe replacement',
+      sec6Val: 'Downloads stream in 64 KB chunks with size limits and constant-time SHA-256 verification. Silent updates verify IPC health after launch and automatically roll back on startup crash.',
+      sec7Key: 'Updater architecture',
+      sec7Val: `Built using our reusable open-source blueprint: <a class="inline-link" href="${SKILL_URL}" target="_blank" rel="noopener">cross-platform-updater-skill</a>.`,
+      footSource: 'Source',
+      footReleases: 'Releases',
+      footChangelog: 'Changelog',
+      footUpdaterSkill: 'Updater Skill',
+      footLicense: 'License',
+      dlFor: (osLabel, tag) => `Download for ${osLabel}${tag ? ' ' + tag : ''}`,
+      osNames: { windows: 'Windows', linux: 'Linux', 'macos-arm64': 'macOS (ARM64)', 'macos-intel': 'macOS (Intel)' }
+    },
+    fa: {
+      docTitle: 'NeTracker - ببینید ترافیک اینترنت شما کجا می‌رود',
+      navOverview: 'معرفی',
+      navFocus: 'حالت Focus',
+      navInstall: 'نصب',
+      navSecurity: 'امنیت',
+      langSwitch: 'EN',
+      themeLight: 'روشن',
+      themeDark: 'تیره',
+      latestLabel: 'آخرین نسخه رسمی',
+      heroTitle: 'ببینید ترافیک اینترنت شما کجا می‌رود.',
+      heroLead: 'یک مانیتور شبکه سبک و حریم‌خصوصی‌محور ساخته‌شده با Rust خالص و رابط بومی Slint. مصرف زنده هر برنامه را روی ویندوز، لینوکس و مک ببینید و با Focus Mode جلوی دانلودهای پنهانی پس‌زمینه را حین بازی بگیرید.',
+      allReleases: 'همه نسخه‌ها',
+      metaMit: 'لایسنس MIT',
+      metaNative: 'بدون WebView2 و Electron',
+      metaZero: 'صفر تله‌متری',
+      simCaption: 'پیش‌نمایش تعاملی: برای چرخش سه‌بعدی موس را حرکت دهید یا Focus Mode را روشن کنید تا مسدود شدن برنامه‌های پس‌زمینه شبیه‌سازی شود.',
+      previewCaption: 'رابط دسکتاپ NeTracker در دو حالت روشن و تیره، رندرشده به‌صورت بومی با Slint 1.9.',
+      cap1Title: 'Rust خالص و رابط بومی Slint',
+      cap1Body: 'به‌صورت یک فایل اجرایی سبک بدون WebView2، WebKitGTK، Electron یا سرویس پس‌زمینه کامپایل می‌شود. پایش فقط هنگام باز بودن برنامه اجرا می‌شود و با خروج کاملاً متوقف می‌شود.',
+      cap2Title: 'تفکیک مصرف زنده به تفکیک برنامه',
+      cap2Body: 'آمار لحظه‌ای دانلود و آپلود هر فایل اجرایی را با بکند بومی سیستم‌عامل (ETW ویندوز، NetHogs لینوکس و nettop مک) می‌خواند. تاریخچه فقط روی سیستم خودتان ذخیره می‌شود.',
+      cap3Title: 'حالت Focus ضدکرش در ویندوز',
+      cap3Body: 'با جلسات پویای Windows Filtering Platform (WFP) برنامه‌های غیرضروری را مسدود می‌کند تا فقط پروفایل بازی فعال و برنامه‌های مشترک Always Allowed بتوانند اتصال جدید باز کنند.',
+      cap4Title: 'آپدیتر خودکار امضاشده و کراس‌پلتفرم',
+      cap4Body: `همراه یک آپدیتر مستقل دوحالته با تایید امضای Ed25519، هش SHA-256 و بررسی سلامت پس از اجرا با Rollback خودکار. طراحی‌شده با پروژه متن‌باز خودمان: <a class="inline-link" href="${SKILL_URL}" target="_blank" rel="noopener">cross-platform-updater-skill</a>.`,
+      focusTitle: 'لایه‌های اولویت‌بندی Focus Mode',
+      focusP1: 'سرویس‌های به‌روزرسانی ویندوز، همگام‌سازهای ابری و لانچرها اغلب بدون اجازه پهنای باند مصرف می‌کنند. برای هر بازی یک پروفایل بسازید (یا کل پوشه بازی را اسکن کنید تا فایل‌های اجرایی بر اساس عمق شاخه اولویت‌بندی شوند) و برنامه‌های صوتی را در لیست مشترک Always Allowed نگه دارید.',
+      focusP2: 'همه برنامه‌های پروفایل فعال با سیاست‌های QoS موقت در RAM (<code>ActiveStore</code>) و بدون هیچ‌گونه محدودیت سرعت، اولویت بالاتری نسبت به Always Allowed دارند.',
+      fn1Title: 'فقط اتصالات جدید',
+      fn1Body: 'WFP فقط اتصالات خروجی جدید را مسدود می‌کند. دانلودهای TCP که قبل از فعال‌سازی باز بوده‌اند ممکن است ادامه یابند؛ برای بهترین نتیجه قبل از روشن کردن Focus Mode برنامه‌های سنگین را ببندید.',
+      fn2Title: 'محدوده QoS خروجی',
+      fn2Body: 'تگ‌گذاری DSCP فقط روی ترافیک خروجی (آپلود) اثر می‌گذارد و در Wi-Fi (WMM) و روترهای دارای QoS مفید است. کنترل ترافیک ورودی نیازمند درایور امضاشده کرنل است و خارج از محدوده فعلی است.',
+      fn3Title: 'بازیابی خودکار پس از کرش',
+      fn3Body: 'استفاده از <code>FWPM_SESSION_FLAG_DYNAMIC</code>، سیاست‌های موقت رم و بازیابی خودکار خطای ETW 183 باعث می‌شود شبکه و مانیتورینگ پس از بستن یا کیل کردن برنامه بلافاصله به حالت عادی برگردند.',
+      tier1Title: 'پروفایل بازی فعال',
+      tier1Body: 'بالاترین اولویت خروجی برای بازی یا برنامه انتخاب‌شده.',
+      tier2Title: 'لایه مشترک Always Allowed',
+      tier2Body: 'مشترک بین همه پروفایل‌ها برای Discord، TeamSpeak و ابزارهای ارتباطی.',
+      tier3Title: 'سرویس‌های پایه شبکه',
+      tier3Code: 'مجاز',
+      tier3Body: 'مسیرهای Loopback، DNS/DoT، DHCP، ICMPv4/ICMPv6 (Path MTU) و Dnscache باز می‌مانند تا دانلودها متوقف نشوند.',
+      tier4Title: 'سایر برنامه‌ها',
+      tier4Code: 'مسدود با WFP',
+      tier4Body: 'آپدیترهای پس‌زمینه، همگام‌سازهای ابری و Windows Update نمی‌توانند اتصال جدید باز کنند.',
+      installTitle: 'نصب NeTracker',
+      winDesc: 'آرشیو پرتابل را دانلود و استخراج کنید. نیازی به نصب‌کننده یا WebView2 نیست. اگر پایش ETW یا Focus Mode نیاز به دسترسی داشت، روی <code>NeTracker.exe</code> راست‌کلیک کرده و <strong>Run as administrator</strong> را بزنید.',
+      winDl: 'دانلود NeTracker-Windows-x64.zip',
+      winNote: 'شامل <code>NeTracker.exe</code> و <code>NeTracker-Updater.exe</code>',
+      linuxDesc: 'پکیج <code>nethogs</code> را نصب کنید و مجوز لازم را بدهید تا NeTracker بدون <code>sudo</code> اجرا شود، سپس آرشیو را استخراج کنید.',
+      linuxDl: 'دانلود NeTracker-Linux-x64.tar.gz',
+      macDesc: 'بیلدها به‌صورت ad-hoc امضا شده‌اند و notarize نیستند. فایل <code>NeTracker.app</code> را به <code>/Applications</code> منتقل کرده و قبل از اجرا پرچم قرنطینه را پاک کنید.',
+      macArmDl: 'دانلود نسخه اپل سیلیکون (ARM64)',
+      macIntelDl: 'دانلود نسخه اینتل (x64)',
+      copyBtn: 'کپی',
+      copyKey: 'کپی کلید',
+      toastCopied: 'در کلیپ‌بورد کپی شد',
+      toastCopyFail: 'کپی ناموفق بود',
+      thPlatform: 'پلتفرم',
+      thBackend: 'بکند پایش',
+      thReqs: 'پیش‌نیازها',
+      thUpdater: 'آپدیتر خودکار',
+      reqWin: 'ویندوز ۱۰/۱۱ (دسترسی Admin برای ETW / Focus)',
+      reqLinux: '<code>nethogs</code> با مجوز <code>cap_net_admin,cap_net_raw</code>',
+      reqMac: 'مک‌اواس ۱۲+ (حذف پرچم قرنطینه)',
+      updMac: 'داخلی درون <code>.app</code>',
+      secTitle: 'تضمین‌های امنیتی و حریم خصوصی',
+      secSub: 'قابل راستی‌آزمایی در هر ریلیز',
+      sec1Key: 'جمع‌آوری داده',
+      sec1Val: 'صفر تله‌متری، آنالیتیکس، گزارش کرش یا همگام‌سازی ابری. تمام آمار مصرف روزانه روی پوشه دیتای کاربر باقی می‌ماند.',
+      sec2Key: 'امضای دیجیتال Ed25519',
+      sec2Val: 'هر ریلیز شامل فایل <code>SHA256SUMS.txt.sig</code> امضاشده در CI است که قبل از بررسی هش‌ها با این کلید عمومی اعتبارسنجی می‌شود:',
+      sec3Key: 'ایزوله‌سازی IPC محلی',
+      sec3Val: 'تشخیص اجرای دوم و خروج ایمن آپدیت از Named Pipe اختصاصی کاربر (SDDL <code>SY</code>/<code>BA</code>/<code>IU</code>) در ویندوز یا Unix Domain Socket با مجوز <code>0600</code> در لینوکس و مک استفاده می‌کنند. هیچ پورت ثابت TCP باز نمی‌شود.',
+      sec4Key: 'انتقال امن توکن خروج',
+      sec4Val: 'توکن ۱۲۸ بیتی <code>exit_for_update</code> از طریق پایپ <code>stdin</code> (<code>--token-stdin</code>) منتقل می‌شود نه آرگومان‌های خط فرمان، تا در لیست پروسه‌ها دیده نشود.',
+      sec5Key: 'قفل ضدبرگشت (Rollback Lock)',
+      sec5Val: 'حداقل نسخه سازگار مستقیماً در هر دو باینری کامپایل و در متادیتای ریلیز ثبت می‌شود. هیچ فایل قفل قابل‌ویرایش روی دیسک وجود ندارد.',
+      sec6Key: 'جایگزینی ایمن و Rollback',
+      sec6Val: 'دانلودها به‌صورت جریانی (۶۴ کیلوبایت) با سقف حجم و بررسی زمان‌ثابت SHA-256 انجام می‌شوند. پس از آپدیت Silent، سلامت IPC چک می‌شود و در صورت کرش نسخه جدید، نسخه قبلی خودکار برگردانده می‌شود.',
+      sec7Key: 'معماری آپدیتر',
+      sec7Val: `ساخته‌شده بر اساس پروژه متن‌باز خودمان: <a class="inline-link" href="${SKILL_URL}" target="_blank" rel="noopener">cross-platform-updater-skill</a>.`,
+      footSource: 'سورس‌کد',
+      footReleases: 'ریلیزها',
+      footChangelog: 'تغییرات',
+      footUpdaterSkill: 'اسکیل آپدیتر',
+      footLicense: 'لایسنس',
+      dlFor: (osLabel, tag) => `دانلود برای ${osLabel}${tag ? ' ' + tag : ''}`,
+      osNames: { windows: 'ویندوز', linux: 'لینوکس', 'macos-arm64': 'مک (ARM64)', 'macos-intel': 'مک (Intel)' }
+    }
+  };
+
+  let currentLang = document.documentElement.getAttribute('lang') === 'fa' ? 'fa' : 'en';
+  let activeVersionTag = document.getElementById('hero-version-tag')?.textContent?.trim() || '';
 
   // ---------- Theme Toggle ----------
   const themeBtn = document.getElementById('theme-toggle');
   const themeLabel = document.getElementById('theme-label');
   const metaTheme = document.getElementById('meta-theme-color');
 
+  function updateThemeButtonLabel(theme) {
+    const dict = I18N[currentLang];
+    if (themeLabel) themeLabel.textContent = theme === 'dark' ? dict.themeLight : dict.themeDark;
+  }
+
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
-    if (themeLabel) themeLabel.textContent = theme === 'dark' ? 'Light' : 'Dark';
+    updateThemeButtonLabel(theme);
     if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#F5F7F6' : '#0D1012');
     try { localStorage.setItem('netracker_theme', theme); } catch (_) {}
   }
@@ -21,6 +214,42 @@
     themeBtn.addEventListener('click', () => {
       const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       applyTheme(next);
+      drawChart();
+    });
+  }
+
+  // ---------- Language Toggle ----------
+  const langBtn = document.getElementById('lang-toggle');
+
+  function applyLang(lang) {
+    currentLang = lang === 'fa' ? 'fa' : 'en';
+    const dict = I18N[currentLang];
+    document.documentElement.setAttribute('lang', currentLang);
+    document.documentElement.setAttribute('dir', currentLang === 'fa' ? 'rtl' : 'ltr');
+    document.title = dict.docTitle;
+    if (langBtn) langBtn.textContent = dict.langSwitch;
+    updateThemeButtonLabel(document.documentElement.getAttribute('data-theme') || 'dark');
+
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+      const key = el.getAttribute('data-i18n');
+      if (key && typeof dict[key] === 'string') {
+        el.textContent = dict[key];
+      }
+    });
+    document.querySelectorAll('[data-i18n-html]').forEach(el => {
+      const key = el.getAttribute('data-i18n-html');
+      if (key && typeof dict[key] === 'string') {
+        el.innerHTML = dict[key];
+      }
+    });
+
+    wireDownloadLinks(activeVersionTag);
+    try { localStorage.setItem('netracker_lang', currentLang); } catch (_) {}
+  }
+
+  if (langBtn) {
+    langBtn.addEventListener('click', () => {
+      applyLang(currentLang === 'en' ? 'fa' : 'en');
       drawChart();
     });
   }
@@ -43,10 +272,11 @@
       const el = targetId ? document.getElementById(targetId) : null;
       if (!el) return;
       const text = el.textContent.trim();
+      const dict = I18N[currentLang];
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text)
-          .then(() => showToast('Copied to clipboard'))
-          .catch(() => showToast('Copy failed'));
+          .then(() => showToast(dict.toastCopied))
+          .catch(() => showToast(dict.toastCopyFail));
       }
     });
   });
@@ -96,35 +326,34 @@
 
   const primaryCta = document.getElementById('primary-download');
   const primaryLabel = document.getElementById('primary-download-label');
-  const assetMap = {
-    'windows': { file: 'NeTracker-Windows-x64.zip', label: 'Windows' },
-    'linux': { file: 'NeTracker-Linux-x64.tar.gz', label: 'Linux' },
-    'macos-arm64': { file: 'NeTracker-macOS-ARM64.zip', label: 'macOS (ARM64)' },
-    'macos-intel': { file: 'NeTracker-macOS-Intel.zip', label: 'macOS (Intel)' }
+  const assetFiles = {
+    'windows': 'NeTracker-Windows-x64.zip',
+    'linux': 'NeTracker-Linux-x64.tar.gz',
+    'macos-arm64': 'NeTracker-macOS-ARM64.zip',
+    'macos-intel': 'NeTracker-macOS-Intel.zip'
   };
 
   function wireDownloadLinks(versionTag) {
-    const base = versionTag
-      ? `https://github.com/${REPO}/releases/download/${versionTag}/`
+    activeVersionTag = versionTag || activeVersionTag;
+    const base = activeVersionTag
+      ? `https://github.com/${REPO}/releases/download/${activeVersionTag}/`
       : RELEASE_BASE;
 
     document.querySelectorAll('[data-asset]').forEach(a => {
-      const info = assetMap[a.getAttribute('data-asset')];
-      if (info) a.href = base + info.file;
+      const file = assetFiles[a.getAttribute('data-asset')];
+      if (file) a.href = base + file;
     });
 
     const primaryKey = detectedOs === 'macos' ? 'macos-arm64' : detectedOs;
-    const primaryInfo = assetMap[primaryKey] || assetMap.windows;
-    if (primaryCta) primaryCta.href = base + primaryInfo.file;
-    if (primaryLabel) {
-      const vText = versionTag ? ` ${versionTag}` : '';
-      primaryLabel.textContent = `Download for ${primaryInfo.label}${vText}`;
-    }
+    const file = assetFiles[primaryKey] || assetFiles.windows;
+    const dict = I18N[currentLang];
+    if (primaryCta) primaryCta.href = base + file;
+    if (primaryLabel) primaryLabel.textContent = dict.dlFor(dict.osNames[primaryKey] || dict.osNames.windows, activeVersionTag);
     const verEl = document.getElementById('hero-version-tag');
-    if (verEl && versionTag) verEl.textContent = versionTag;
+    if (verEl && activeVersionTag) verEl.textContent = activeVersionTag;
   }
 
-  wireDownloadLinks(document.getElementById('hero-version-tag')?.textContent?.trim() || '');
+  applyLang(currentLang);
 
   // Optional live refresh of latest official tag (cached per session)
   try {
@@ -146,6 +375,60 @@
         .catch(() => {});
     }
   } catch (_) {}
+
+  // ---------- 3D Cursor-Reactive Tilt ----------
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const canHover = window.matchMedia && window.matchMedia('(hover: hover)').matches;
+  const simStage = document.getElementById('sim-stage');
+  const simFrame = document.getElementById('sim-frame');
+
+  if (simStage && simFrame && !reducedMotion && canHover) {
+    let targetRx = 0, targetRy = 0;
+    let curRx = 0, curRy = 0;
+    let rafId = null;
+
+    function animateTilt() {
+      curRx += (targetRx - curRx) * 0.12;
+      curRy += (targetRy - curRy) * 0.12;
+      simFrame.style.transform = `rotateX(${curRx.toFixed(3)}deg) rotateY(${curRy.toFixed(3)}deg)`;
+
+      if (Math.abs(targetRx - curRx) > 0.01 || Math.abs(targetRy - curRy) > 0.01) {
+        rafId = requestAnimationFrame(animateTilt);
+      } else {
+        curRx = targetRx;
+        curRy = targetRy;
+        simFrame.style.transform = (curRx === 0 && curRy === 0)
+          ? ''
+          : `rotateX(${curRx.toFixed(3)}deg) rotateY(${curRy.toFixed(3)}deg)`;
+        rafId = null;
+      }
+    }
+
+    function ensureTiltLoop() {
+      if (rafId === null) rafId = requestAnimationFrame(animateTilt);
+    }
+
+    simStage.addEventListener('pointermove', e => {
+      const rect = simStage.getBoundingClientRect();
+      const px = (e.clientX - rect.left) / rect.width;
+      const py = (e.clientY - rect.top) / rect.height;
+      const nx = (px - 0.5) * 2;
+      const ny = (py - 0.5) * 2;
+      targetRx = -ny * 6.5;
+      targetRy = nx * 7.5;
+      simFrame.style.setProperty('--mx', `${(px * 100).toFixed(1)}%`);
+      simFrame.style.setProperty('--my', `${(py * 100).toFixed(1)}%`);
+      simFrame.style.setProperty('--sheen-opacity', '1');
+      ensureTiltLoop();
+    });
+
+    simStage.addEventListener('pointerleave', () => {
+      targetRx = 0;
+      targetRy = 0;
+      simFrame.style.setProperty('--sheen-opacity', '0');
+      ensureTiltLoop();
+    });
+  }
 
   // ---------- Interactive Telemetry & Focus Mode Simulator ----------
   const canvas = document.getElementById('telemetry-canvas');
@@ -249,7 +532,6 @@
     const blue = styles.getPropertyValue('--blue').trim();
     const grid = styles.getPropertyValue('--grid-line').trim();
 
-    // Horizontal grid lines
     ctx.strokeStyle = grid;
     ctx.lineWidth = 1;
     for (let i = 1; i <= 3; i++) {
@@ -292,7 +574,6 @@
   drawChart();
   if (pingEl) pingEl.style.color = 'var(--danger)';
 
-  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!reducedMotion) {
     setInterval(() => {
       if (!document.hidden) stepTelemetry();
