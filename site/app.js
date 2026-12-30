@@ -388,8 +388,8 @@
     let rafId = null;
 
     function animateTilt() {
-      curRx += (targetRx - curRx) * 0.12;
-      curRy += (targetRy - curRy) * 0.12;
+      curRx += (targetRx - curRx) * 0.075;
+      curRy += (targetRy - curRy) * 0.075;
       simFrame.style.transform = `rotateX(${curRx.toFixed(3)}deg) rotateY(${curRy.toFixed(3)}deg)`;
 
       if (Math.abs(targetRx - curRx) > 0.01 || Math.abs(targetRy - curRy) > 0.01) {
@@ -414,8 +414,8 @@
       const py = (e.clientY - rect.top) / rect.height;
       const nx = (px - 0.5) * 2;
       const ny = (py - 0.5) * 2;
-      targetRx = -ny * 6.5;
-      targetRy = nx * 7.5;
+      targetRx = -ny * 3.0;
+      targetRy = nx * 3.5;
       simFrame.style.setProperty('--mx', `${(px * 100).toFixed(1)}%`);
       simFrame.style.setProperty('--my', `${(py * 100).toFixed(1)}%`);
       simFrame.style.setProperty('--sheen-opacity', '1');

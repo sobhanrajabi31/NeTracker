@@ -17,7 +17,7 @@
   --danger-soft: rgba(242, 139, 126, 0.12);
   --on-accent: #0D1012;
   --grid-line: rgba(132, 145, 140, 0.16);
-  --sheen-color: rgba(255, 255, 255, 0.055);
+  --sheen-color: rgba(255, 255, 255, 0.025);
 }
 
 [data-theme="light"] {
@@ -38,7 +38,7 @@
   --danger-soft: rgba(184, 58, 48, 0.1);
   --on-accent: #FFFFFF;
   --grid-line: rgba(90, 103, 97, 0.18);
-  --sheen-color: rgba(9, 122, 84, 0.05);
+  --sheen-color: rgba(9, 122, 84, 0.025);
 }
 
 *, *::before, *::after {
@@ -321,7 +321,7 @@ a {
   inset: 0;
   pointer-events: none;
   background: radial-gradient(
-    420px circle at var(--mx) var(--my),
+    300px circle at var(--mx) var(--my),
     var(--sheen-color),
     transparent 65%
   );
