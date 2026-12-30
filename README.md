@@ -1,12 +1,78 @@
-![NeTracker Light & Dark UI Preview](assets/preview.jpg)
+<div align="center">
 
-# NeTracker `v0.5.0`
+<h1>
+  <img src="assets/logo.svg" alt="NeTracker" width="38" height="38" align="absmiddle" />
+  &nbsp;NeTracker
+</h1>
 
-**See where your data goes.**
+<p><strong>Pure Rust | Real-Time Per-App Monitor | Windows Focus Mode | Ed25519 Signed Updater | Zero Telemetry</strong></p>
 
-A lightweight, privacy-first, real-time network monitor with gaming Focus Mode for Windows, macOS, and Linux
+<p>
+  <a href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">
+    <img src="https://img.shields.io/badge/VERSION-v0.5.0-2563EB?style=for-the-badge&logo=github&logoColor=white" alt="Latest Version" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/LICENSE-MIT-16A34A?style=for-the-badge" alt="MIT License" />
+  </a>
+  <a href="#overview">
+    <img src="https://img.shields.io/badge/UI-SLINT_1.9-38BDF8?style=for-the-badge&logoColor=0D1012" alt="Slint 1.9 UI" />
+  </a>
+  <a href="https://sobhanrajabi31.github.io/NeTracker/">
+    <img src="https://img.shields.io/badge/WEBSITE-LIVE_SITE-1E293B?style=for-the-badge" alt="Live Website" />
+  </a>
+</p>
 
-`Rust` | `Cross-platform` | `Open Source` | `No Telemetry` | `No Background Services` | [Website](https://sobhanrajabi31.github.io/NeTracker/)
+<p>
+  <a href="#platform-support">
+    <img src="https://img.shields.io/badge/PLATFORMS-WIN_%7C_MACOS_%7C_LINUX-10B981?style=for-the-badge" alt="Platforms" />
+  </a>
+  <a href="https://github.com/sobhanrajabi31/cross-platform-updater-skill">
+    <img src="https://img.shields.io/badge/UPDATER-ED25519_%2B_SHA--256-D97706?style=for-the-badge" alt="Ed25519 + SHA-256 Updater" />
+  </a>
+  <a href="#overview">
+    <img src="https://img.shields.io/badge/PRIVACY-ZERO_TELEMETRY-16A34A?style=for-the-badge" alt="Zero Telemetry" />
+  </a>
+</p>
+
+<p>
+  <a href="https://github.com/sobhanrajabi31/NeTracker/actions/workflows/build.yml">
+    <img src="https://github.com/sobhanrajabi31/NeTracker/actions/workflows/build.yml/badge.svg" alt="Build Status" />
+  </a>
+  <a href="https://github.com/sobhanrajabi31/NeTracker/actions/workflows/pages.yml">
+    <img src="https://github.com/sobhanrajabi31/NeTracker/actions/workflows/pages.yml/badge.svg" alt="Pages Status" />
+  </a>
+  <img src="https://img.shields.io/badge/Rust-stable-000000?style=flat&logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/Slint-1.9-2379F4?style=flat" alt="Slint 1.9" />
+  <img src="https://img.shields.io/badge/Windows-ETW_%2B_WFP-0078D4?style=flat" alt="Windows ETW + WFP" />
+  <a href="https://github.com/sobhanrajabi31/cross-platform-updater-skill">
+    <img src="https://img.shields.io/badge/Blueprint-cross--platform--updater--skill-1E293B?style=flat" alt="cross-platform-updater-skill" />
+  </a>
+</p>
+
+<p>
+  A lightweight, privacy-first, <strong>real-time network monitor</strong> with gaming Focus Mode for Windows, macOS, and Linux.<br />
+  Built in pure Rust with native Slint UI - zero WebView2, zero background services, zero telemetry.
+</p>
+
+<p>
+  <a href="https://sobhanrajabi31.github.io/NeTracker/">Live Website &amp; Simulator</a> |
+  <a href="#installation">Installation</a> |
+  <a href="#focus-mode-windows">Focus Mode</a> |
+  <a href="https://github.com/sobhanrajabi31/NeTracker/releases">Releases</a> |
+  <a href="https://github.com/sobhanrajabi31/cross-platform-updater-skill">Updater Skill</a>
+</p>
+
+<p>
+  <strong>English</strong> | <a href="README.fa.md">فارسی</a>
+</p>
+
+</div>
+
+---
+
+<p align="center">
+  <img src="assets/preview.jpg" alt="NeTracker Light & Dark UI Preview" width="100%" />
+</p>
 
 ## Overview
 
@@ -20,7 +86,7 @@ Windows services, updaters, and background apps often download or upload silentl
 - Expandable per-application breakdown rows (down/up share, live rates, process name)
 - Daily usage statistics stored locally with screen-aware default sizing and persisted window state
 - Cross-platform system tray, start on boot, and single-instance window wake
-- Built-in auto-updater (`NeTracker-Updater`) with HTTPS host allowlisting, `SHA256SUMS.txt` verification, official/pre-release channels, and silent or interactive terminal modes
+- Built-in auto-updater (`NeTracker-Updater`) with Ed25519 signatures (`SHA256SUMS.txt.sig`), constant-time `SHA256SUMS.txt` verification, Named Pipe / `0600` Unix Domain Socket IPC, `--token-stdin` handoff, startup health-check auto-rollback, and official/pre-release channels - built with [cross-platform-updater-skill](https://github.com/sobhanrajabi31/cross-platform-updater-skill)
 - Dark and light themes with vector branding
 - Independent monitoring thread; stops completely on exit
 - No WebView2/WebKitGTK, persistent service, cloud sync, or telemetry
@@ -104,7 +170,7 @@ On every push to `main`/`master` (or manual dispatch), `.github/workflows/build.
 2. Builds 5 artifacts: `NeTracker-Windows-x64.zip`, `NeTracker-Linux-x64.tar.gz`, `NeTracker-macOS-ARM64.zip`, `NeTracker-macOS-Intel.zip`, and `NeTracker-Source.zip`.
 3. `main`/`master` publishes official `v<version>` releases; `fix/**`, `feat/**`, and `hotfix/**` publish SemVer 2.0 `v<version>-test.<N>` pre-releases (e.g. `v0.5.1-test.1` -> `v0.5.1-test.2` -> `v0.5.1`) with `SHA256SUMS.txt`, Ed25519 signature `SHA256SUMS.txt.sig`, `Rollback-Lock: v<min_rollback_version>`, and extracted notes from [CHANGELOG.md](CHANGELOG.md). Publishing an official release deletes all pre-releases and tags in `(prev_official, target_official]` after publish succeeds.
 4. `lock_rollback` and `min_rollback_version` in `Cargo.toml` are compiled into both binaries (no user-editable lock file) and published as `Rollback-Lock` metadata; when locked, rollback options are silently hidden in both GUI and `NeTracker-Updater`.
-5. Official (non-prerelease) releases auto-update the version badge in `README.md`, and `.github/workflows/sync-release-notes.yml` keeps release notes (preserving `Rollback-Lock`) and the README version synced. Every workflow run prunes previous completed Actions runs and artifacts while keeping only the latest run (`retention-days: 7`).
+5. Official (non-prerelease) releases auto-update the version badge in `README.md` and `README.fa.md`, and `.github/workflows/sync-release-notes.yml` keeps release notes (preserving `Rollback-Lock`) and the README version badges synced. Every workflow run prunes previous completed Actions runs and artifacts while keeping only the latest run (`retention-days: 7`).
 
 ## Build from Source
 
