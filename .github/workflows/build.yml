@@ -18,6 +18,10 @@ on:
       - 'README.md'
       - 'README.fa.md'
       - '.agents/**'
+      - 'SECURITY.md'
+      - 'CONTRIBUTING.md'
+      - 'CODE_OF_CONDUCT.md'
+      - '.github/ISSUE_TEMPLATE/**'
 
   pull_request:
 

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/sobhanrajabi31/NeTracker/security/advisories/new
+    about: Please report security issues privately using GitHub Security Advisories.
+  - name: NeTracker Website & Simulator
+    url: https://sobhanrajabi31.github.io/NeTracker/
+    about: View documentation, installation guides, and the interactive Focus Mode preview.

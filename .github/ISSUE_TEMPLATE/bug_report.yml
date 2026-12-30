@@ -1,0 +1,73 @@
+name: Bug Report
+description: Report a crash, incorrect behavior, or platform-specific issue in NeTracker.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11 x64
+        - Windows 10 x64
+        - Linux x64 (X11)
+        - Linux x64 (Wayland)
+        - macOS (Apple Silicon / ARM64)
+        - macOS (Intel / x64)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component / Area
+      options:
+        - Monitoring (ETW / NetHogs / nettop)
+        - Focus Mode (WFP / Profiles / QoS)
+        - Auto-Updater (NeTracker-Updater)
+        - System Tray / Single-Instance
+        - UI / Theme / Layout
+        - Packaging / CI / Release
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Run `NeTracker --version` or check the About tab.
+      placeholder: e.g. 0.5.0+b97ec86
+    validations:
+      required: true
+
+  - type: input
+    id: permissions
+    attributes:
+      label: Permissions / Backend Setup
+      placeholder: e.g. Running as Administrator, or nethogs with setcap
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open NeTracker
+        2. Go to ...
+        3. Click ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      placeholder: Describe what you expected to happen and what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or Screenshots
+      description: Paste any error output or attach screenshots if helpful.
