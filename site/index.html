@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NeTracker - See where your data goes</title>
+  <meta name="description" content="A lightweight, privacy-first, real-time network monitor with Windows gaming Focus Mode. Built in pure Rust with native Slint UI.">
+  <meta name="theme-color" content="#0D1012" id="meta-theme-color">
+  <meta property="og:title" content="NeTracker - Real-time network monitor">
+  <meta property="og:description" content="Per-application bandwidth monitoring and crash-safe Windows Focus Mode in pure Rust. Zero telemetry, zero background services.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/preview.jpg">
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('netracker_theme');
+        var theme = (saved === 'light' || saved === 'dark')
+          ? saved
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', theme);
+        var meta = document.getElementById('meta-theme-color');
+        if (meta) meta.setAttribute('content', theme === 'light' ? '#F5F7F6' : '#0D1012');
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top" aria-label="NeTracker home">
+        <svg class="brand-mark" width="26" height="26" viewBox="0 0 512 512" fill="none" aria-hidden="true">
+          <rect width="512" height="512" rx="108" fill="#0D1114"/>
+          <path d="M112 176L176 112V336L112 400Z" fill="#63F5BC"/>
+          <path d="M336 176L400 112V336L336 400Z" fill="#63F5BC"/>
+          <path d="M176 112L336 272V400L176 240Z" fill="#289B79"/>
+          <path d="M226 162L250 186V314L226 290Z" fill="#0D1114"/>
+        </svg>
+        <span class="brand-name">NeTracker</span>
+      </a>
+
+      <nav class="nav" aria-label="Primary">
+        <a href="#overview">Overview</a>
+        <a href="#focus">Focus Mode</a>
+        <a href="#install">Install</a>
+        <a href="#security">Security</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <a class="nav-repo" href="https://github.com/sobhanrajabi31/NeTracker" target="_blank" rel="noopener">GitHub</a>
+        <button type="button" class="theme-btn" id="theme-toggle" aria-label="Switch color theme">
+          <span class="theme-label" id="theme-label">Light</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="hero-version">Latest official release <code id="hero-version-tag">v{{VERSION}}</code></p>
+          <h1>See where your data goes.</h1>
+          <p class="hero-lead">
+            A lightweight, privacy-first network monitor built in pure Rust with native Slint UI.
+            Track live per-application traffic on Windows, Linux, and macOS, and shut down silent
+            background downloads while you game with Windows Focus Mode.
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" id="primary-download" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">
+              <span id="primary-download-label">Download v{{VERSION}}</span>
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/sobhanrajabi31/NeTracker/releases" target="_blank" rel="noopener">All releases</a>
+          </div>
+
+          <p class="hero-meta">
+            <span>MIT License</span>
+            <span>No WebView2 or Electron</span>
+            <span>Zero telemetry</span>
+          </p>
+        </div>
+
+        <div class="sim-frame" aria-label="Interactive NeTracker telemetry simulator">
+          <div class="sim-titlebar">
+            <div class="sim-title-left">
+              <span class="sim-dot" aria-hidden="true"></span>
+              <span class="sim-title">NeTracker</span>
+              <span class="sim-mode-tag" id="sim-mode-tag">Live monitor</span>
+            </div>
+            <button type="button" class="sim-focus-toggle" id="sim-focus-btn" role="switch" aria-checked="false">
+              <span class="sim-focus-text">Focus Mode</span>
+              <span class="sim-track" aria-hidden="true"><span class="sim-thumb"></span></span>
+            </button>
+          </div>
+
+          <div class="sim-metrics">
+            <div class="sim-metric">
+              <span class="sim-metric-label">Receiving</span>
+              <strong class="sim-metric-val rx" id="sim-rx-rate">4.8 MB/s</strong>
+            </div>
+            <div class="sim-metric">
+              <span class="sim-metric-label">Sending</span>
+              <strong class="sim-metric-val tx" id="sim-tx-rate">612 KB/s</strong>
+            </div>
+            <div class="sim-metric">
+              <span class="sim-metric-label">Game ping</span>
+              <strong class="sim-metric-val" id="sim-ping">142 ms</strong>
+            </div>
+          </div>
+
+          <div class="sim-canvas-wrap">
+            <canvas id="telemetry-canvas" width="520" height="150" aria-label="Simulated 60 second download and upload chart"></canvas>
+            <div class="sim-axis">
+              <span>60s ago</span>
+              <span id="sim-peak">Peak 6.4 MB/s</span>
+              <span>Now</span>
+            </div>
+          </div>
+
+          <div class="sim-apps" id="sim-apps" aria-live="polite">
+            <div class="sim-app-row" data-app="cs2">
+              <span class="sim-app-name">Counter-Strike 2</span>
+              <span class="sim-app-tag allowed" id="tag-cs2">Active profile</span>
+              <span class="sim-app-rate" id="rate-cs2">148 KB/s</span>
+            </div>
+            <div class="sim-app-row" data-app="discord">
+              <span class="sim-app-name">Discord</span>
+              <span class="sim-app-tag shared" id="tag-discord">Always Allowed</span>
+              <span class="sim-app-rate" id="rate-discord">92 KB/s</span>
+            </div>
+            <div class="sim-app-row" data-app="wu">
+              <span class="sim-app-name">Windows Update</span>
+              <span class="sim-app-tag bg" id="tag-wu">Background</span>
+              <span class="sim-app-rate" id="rate-wu">3.2 MB/s</span>
+            </div>
+            <div class="sim-app-row" data-app="onedrive">
+              <span class="sim-app-name">OneDrive</span>
+              <span class="sim-app-tag bg" id="tag-onedrive">Background</span>
+              <span class="sim-app-rate" id="rate-onedrive">1.4 MB/s</span>
+            </div>
+          </div>
+
+          <p class="sim-caption">Interactive preview: toggle Focus Mode above to simulate WFP blocking background traffic.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="preview-band" id="overview">
+      <div class="container">
+        <figure class="preview-figure">
+          <img src="assets/preview.jpg" alt="NeTracker light and dark mode desktop interface showing live bandwidth graph and per-application rows" loading="lazy" width="1600" height="900">
+          <figcaption>NeTracker desktop interface in both light and dark modes, rendered natively with Slint 1.9.</figcaption>
+        </figure>
+
+        <div class="ledger-grid">
+          <div class="ledger-cell">
+            <h2>Pure Rust and native Slint UI</h2>
+            <p>Compiles to a compact standalone binary with no WebView2, WebKitGTK, Electron runtime, or background daemon. Monitoring starts with the window and stops cleanly on exit.</p>
+          </div>
+          <div class="ledger-cell">
+            <h2>Per-application traffic attribution</h2>
+            <p>Reads real-time download and upload counters per executable using native OS backends: Windows ETW, Linux NetHogs, and macOS nettop. History stays strictly local on disk.</p>
+          </div>
+          <div class="ledger-cell">
+            <h2>Crash-safe Windows Focus Mode</h2>
+            <p>Uses dynamic Windows Filtering Platform (WFP) sessions to block non-essential apps so only your active game profile and shared Always Allowed apps can open new connections.</p>
+          </div>
+          <div class="ledger-cell">
+            <h2>Signed cross-platform auto-updater</h2>
+            <p>Ships a dual-mode standalone updater verified with Ed25519 signatures and constant-time SHA-256 checksums, plus post-launch health checks with automatic rollback on crash.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="focus">
+      <div class="container focus-grid">
+        <div class="focus-copy">
+          <h2>Focus Mode priority tiers</h2>
+          <p>
+            Windows updaters, cloud sync clients, and launchers frequently consume bandwidth silently.
+            Create a profile per game (or auto-scan a game folder to rank every executable top-down by
+            directory depth) and keep voice tools in the shared <strong>Always Allowed</strong> list.
+          </p>
+          <p>
+            Every active profile app strictly outranks Always Allowed using RAM-only
+            <code>ActiveStore</code> QoS policies with zero speed throttling.
+          </p>
+          <dl class="focus-notes">
+            <div>
+              <dt>New connections only</dt>
+              <dd>WFP blocks new outbound connections. Already-open TCP downloads may continue until closed, so close heavy apps before enabling Focus Mode.</dd>
+            </div>
+            <div>
+              <dt>Outbound QoS scope</dt>
+              <dd>DSCP tagging applies only to upload traffic and helps on WMM Wi-Fi or QoS-capable routers. Inbound shaping requires a signed kernel driver and is outside current scope.</dd>
+            </div>
+            <div>
+              <dt>Automatic crash recovery</dt>
+              <dd><code>FWPM_SESSION_FLAG_DYNAMIC</code>, RAM-only QoS rules, and ETW error 183 recovery restore networking and monitoring immediately after exit or Task Manager kill.</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="tier-ladder" aria-label="QoS DSCP priority ladder">
+          <div class="tier-row tier-primary">
+            <div class="tier-head">
+              <strong>Active Game Profile</strong>
+              <code>DSCP 46 / 40 / 34 / 30</code>
+            </div>
+            <p>Highest outbound priority for the currently selected game or app profile.</p>
+          </div>
+          <div class="tier-row tier-shared">
+            <div class="tier-head">
+              <strong>Always Allowed Tier</strong>
+              <code>DSCP 26 / 18 / 14 / 10</code>
+            </div>
+            <p>Shared across every profile for Discord, TeamSpeak, and voice utilities.</p>
+          </div>
+          <div class="tier-row tier-core">
+            <div class="tier-head">
+              <strong>Core Network Services</strong>
+              <code>Permitted</code>
+            </div>
+            <p>Loopback, DNS/DoT, DHCP, ICMPv4/ICMPv6 (Path MTU), and Dnscache stay open so downloads never hang.</p>
+          </div>
+          <div class="tier-row tier-blocked">
+            <div class="tier-head">
+              <strong>All Other Applications</strong>
+              <code>Blocked by WFP</code>
+            </div>
+            <p>Silent background updaters, sync clients, and Windows Update cannot open new connections.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="container">
+        <div class="section-head">
+          <h2>Install NeTracker</h2>
+          <span class="section-sub">Release v{{VERSION}} ({{RELEASE_DATE}})</span>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Operating system installation instructions">
+          <button type="button" class="tab active" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="true" data-os="windows">Windows x64</button>
+          <button type="button" class="tab" role="tab" id="tab-linux" aria-controls="panel-linux" aria-selected="false" data-os="linux">Linux x64</button>
+          <button type="button" class="tab" role="tab" id="tab-macos" aria-controls="panel-macos" aria-selected="false" data-os="macos">macOS (ARM64 &amp; Intel)</button>
+        </div>
+
+        <div class="tab-panel active" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows">
+          <p>Download and extract the portable archive. No installer or WebView2 runtime is required. Right-click <code>NeTracker.exe</code> and choose <strong>Run as administrator</strong> if ETW monitoring or Focus Mode needs elevation.</p>
+          <div class="install-actions">
+            <a class="btn btn-primary" data-asset="windows" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">Download NeTracker-Windows-x64.zip</a>
+            <span class="install-note">Includes <code>NeTracker.exe</code> and <code>NeTracker-Updater.exe</code></span>
+          </div>
+        </div>
+
+        <div class="tab-panel" role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" hidden>
+          <p>Install <code>nethogs</code> and grant packet-capture capabilities so NeTracker runs without <code>sudo</code>, then extract the archive.</p>
+          <div class="code-box">
+            <div class="code-head">
+              <span>Ubuntu / Debian</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-linux">Copy</button>
+            </div>
+            <pre id="cmd-linux">sudo apt update && sudo apt install -y nethogs
+sudo setcap "cap_net_admin,cap_net_raw+ep" "$(which nethogs)"
+mkdir -p ~/.local/share/netracker
+tar -xzf ~/Downloads/NeTracker-Linux-x64.tar.gz -C ~/.local/share/netracker
+chmod +x ~/.local/share/netracker/NeTracker ~/.local/share/netracker/NeTracker-Updater
+~/.local/share/netracker/NeTracker</pre>
+          </div>
+          <div class="install-actions">
+            <a class="btn btn-primary" data-asset="linux" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">Download NeTracker-Linux-x64.tar.gz</a>
+          </div>
+        </div>
+
+        <div class="tab-panel" role="tabpanel" id="panel-macos" aria-labelledby="tab-macos" hidden>
+          <p>Builds are ad-hoc signed rather than notarized. Move <code>NeTracker.app</code> into <code>/Applications</code> and clear the Gatekeeper quarantine flag before opening.</p>
+          <div class="code-box">
+            <div class="code-head">
+              <span>macOS Terminal</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-macos">Copy</button>
+            </div>
+            <pre id="cmd-macos">unzip ~/Downloads/NeTracker-macOS-*.zip -d /Applications
+xattr -dr com.apple.quarantine /Applications/NeTracker.app
+open /Applications/NeTracker.app</pre>
+          </div>
+          <div class="install-actions">
+            <a class="btn btn-primary" data-asset="macos-arm64" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">Download Apple Silicon (ARM64)</a>
+            <a class="btn btn-secondary" data-asset="macos-intel" href="https://github.com/sobhanrajabi31/NeTracker/releases/latest">Download Intel (x64)</a>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Platform</th>
+                <th>Monitoring backend</th>
+                <th>Requirements</th>
+                <th>Auto-updater</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Windows x64</td>
+                <td><code>ETW</code> + <code>WFP</code> Focus Mode</td>
+                <td>Windows 10/11 (Admin for ETW / Focus)</td>
+                <td><code>NeTracker-Updater.exe</code></td>
+              </tr>
+              <tr>
+                <td>Linux x64</td>
+                <td><code>NetHogs</code></td>
+                <td><code>nethogs</code> with <code>cap_net_admin,cap_net_raw</code></td>
+                <td><code>NeTracker-Updater</code></td>
+              </tr>
+              <tr>
+                <td>macOS ARM64 / Intel</td>
+                <td><code>nettop</code></td>
+                <td>macOS 12+ (clear quarantine flag)</td>
+                <td>Bundled inside <code>.app</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="security">
+      <div class="container">
+        <div class="section-head">
+          <h2>Security and privacy guarantees</h2>
+          <span class="section-sub">Verifiable on every release</span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table kv-table">
+            <tbody>
+              <tr>
+                <th>Data collection</th>
+                <td>Zero telemetry, analytics, crash reporting, or cloud sync. All daily usage totals stay in the local user data folder.</td>
+              </tr>
+              <tr>
+                <th>Ed25519 release signing</th>
+                <td>
+                  Every release ships <code>SHA256SUMS.txt.sig</code> signed in CI and verified against this compiled public key before parsing checksums:
+                  <div class="key-row">
+                    <code class="pubkey" id="ed25519-key">{{PUBKEY}}</code>
+                    <button type="button" class="copy-btn" data-copy-target="ed25519-key">Copy key</button>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <th>Local IPC isolation</th>
+                <td>Single-instance wake and graceful update handoff use a per-user Windows Named Pipe (<code>SY</code>/<code>BA</code>/<code>IU</code> SDDL) or a <code>0600</code> Unix Domain Socket. No fixed TCP port is opened.</td>
+              </tr>
+              <tr>
+                <th>Token handoff</th>
+                <td>The 128-bit per-process <code>exit_for_update</code> token is transmitted over piped <code>stdin</code> (<code>--token-stdin</code>) rather than CLI arguments, keeping it hidden from process lists.</td>
+              </tr>
+              <tr>
+                <th>Rollback lock</th>
+                <td>Data compatibility floors are compiled directly into both binaries and stamped in release metadata. No user-editable lock file exists on disk.</td>
+              </tr>
+              <tr>
+                <th>Safe replacement</th>
+                <td>Downloads stream in 64 KB chunks with size limits and constant-time SHA-256 verification. Silent updates verify IPC health after launch and automatically roll back on startup crash.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>NeTracker v{{VERSION}} (MIT License)</span>
+      <div class="footer-links">
+        <a href="https://github.com/sobhanrajabi31/NeTracker" target="_blank" rel="noopener">Source</a>
+        <a href="https://github.com/sobhanrajabi31/NeTracker/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/sobhanrajabi31/NeTracker/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+        <a href="https://github.com/sobhanrajabi31/NeTracker/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>

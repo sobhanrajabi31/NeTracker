@@ -6,7 +6,7 @@
 
 A lightweight, privacy-first, real-time network monitor with gaming Focus Mode for Windows, macOS, and Linux
 
-`Rust` | `Cross-platform` | `Open Source` | `No Telemetry` | `No Background Services`
+`Rust` | `Cross-platform` | `Open Source` | `No Telemetry` | `No Background Services` | [Website](https://sobhanrajabi31.github.io/NeTracker/)
 
 ## Overview
 
