@@ -2,6 +2,16 @@
 
 All notable changes to NeTracker follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] - 2026-12-30
+
+### Highlights
+
+- **Windows `--version` Fix:** Running `NeTracker --version` (or `-V`) in Windows PowerShell or Command Prompt now prints the version instead of staying blank.
+
+### Technical Changes
+
+- **Windows CLI stdout attachment (`src/main.rs`):** Because release builds use `#![windows_subsystem = "windows"]`, interactive terminals detach `stdout`. Add `print_version_line` using `GetStdHandle` + `GetFileType` to preserve piped/redirected output, and fall back to `AttachConsole(ATTACH_PARENT_PROCESS)` + `WriteFile` + `FreeConsole()` for interactive shells. Also accept `-V`.
+
 ## [0.5.0] - 2026-12-26
 
 ### Highlights

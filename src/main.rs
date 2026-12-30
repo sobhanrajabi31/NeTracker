@@ -785,10 +785,69 @@ fn start_tray_timer(ui: &AppWindow, state_rc: &Rc<RefCell<UiState>>) {
     );
 }
 
+#[cfg(target_os = "windows")]
+fn print_version_line(version: &str) {
+    use std::ffi::c_void;
+    type Handle = *mut c_void;
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
+    const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+    const FILE_TYPE_UNKNOWN: u32 = 0;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> Handle;
+        fn GetFileType(h_file: Handle) -> u32;
+        fn AttachConsole(dw_process_id: u32) -> i32;
+        fn FreeConsole() -> i32;
+        fn WriteFile(
+            h_file: Handle,
+            lp_buffer: *const u8,
+            n_number_of_bytes_to_write: u32,
+            lp_number_of_bytes_written: *mut u32,
+            lp_overlapped: *mut c_void,
+        ) -> i32;
+    }
+
+    let existing = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    let has_stdout = !existing.is_null()
+        && existing != INVALID_HANDLE_VALUE
+        && unsafe { GetFileType(existing) } != FILE_TYPE_UNKNOWN;
+    if has_stdout {
+        println!("{}", version);
+        return;
+    }
+
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0 {
+        let out = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+        if !out.is_null() && out != INVALID_HANDLE_VALUE {
+            let line = format!("{}\r\n", version);
+            let mut written = 0u32;
+            unsafe {
+                WriteFile(
+                    out,
+                    line.as_ptr(),
+                    line.len() as u32,
+                    &mut written,
+                    std::ptr::null_mut(),
+                );
+            }
+        }
+        unsafe {
+            FreeConsole();
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn print_version_line(version: &str) {
+    println!("{}", version);
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--version") {
-        println!("{}", updater::current_stored_version());
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        print_version_line(&updater::current_stored_version());
         return Ok(());
     }
     if let Some(pos) = args.iter().position(|a| a == "--exit-for-update") {
